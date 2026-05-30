@@ -1,0 +1,42 @@
+import { Queue } from 'bullmq';
+import { bullConnection, QUEUE_NAMES } from './connection.js';
+
+/**
+ * Queue handles + enqueue helpers. The API process can enqueue ad-hoc jobs
+ * (e.g. an on-demand re-ingest), while the scheduler registers the repeatable
+ * jobs that drive the pipeline.
+ */
+
+const defaultJobOptions = {
+  removeOnComplete: { count: 200 },
+  removeOnFail: { count: 500 },
+  attempts: 3,
+  backoff: { type: 'exponential' as const, delay: 2_000 },
+};
+
+export const ingestionQueue = new Queue(QUEUE_NAMES.ingestion, {
+  connection: bullConnection,
+  defaultJobOptions,
+});
+
+export const analyticsQueue = new Queue(QUEUE_NAMES.analytics, {
+  connection: bullConnection,
+  defaultJobOptions,
+});
+
+export const JOB = {
+  pollMarkets: 'poll-markets',
+  computeAnalytics: 'compute-analytics',
+} as const;
+
+export async function enqueueIngestion(): Promise<void> {
+  await ingestionQueue.add(JOB.pollMarkets, {}, { jobId: `ingest-${Date.now()}` });
+}
+
+export async function enqueueAnalytics(): Promise<void> {
+  await analyticsQueue.add(JOB.computeAnalytics, {}, { jobId: `analytics-${Date.now()}` });
+}
+
+export async function closeQueues(): Promise<void> {
+  await Promise.allSettled([ingestionQueue.close(), analyticsQueue.close()]);
+}

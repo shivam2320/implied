@@ -1,0 +1,69 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: implied-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: implied
+      POSTGRES_PASSWORD: implied
+      POSTGRES_DB: implied
+    ports:
+      - "5432:5432"
+    volumes:
+      - implied-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U implied"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: implied-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - implied-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    container_name: implied-api
+    restart: unless-stopped
+    command: ["node", "dist/src/server.js"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://implied:implied@postgres:5432/implied?schema=public
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: .
+    container_name: implied-worker
+    restart: unless-stopped
+    command: ["node", "dist/src/queue/worker.entry.js"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://implied:implied@postgres:5432/implied?schema=public
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  implied-pgdata:
+  implied-redisdata:

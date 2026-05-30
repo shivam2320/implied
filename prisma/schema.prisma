@@ -1,0 +1,279 @@
+// Implied — prediction market intelligence engine
+// PostgreSQL schema. Designed for high-frequency snapshotting + time-series
+// analytics over Polymarket-derived markets.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum MarketType {
+  UP_DOWN // BTC up or down today
+  PRICE_RANGE // BTC between 100k-110k
+  HIT_PRICE // BTC hits 150k
+  EVENT // ETF approval, Fed cut, SEC lawsuit, election
+  UNKNOWN
+}
+
+enum MarketCategory {
+  CRYPTO_PRICE
+  MACRO
+  ETF
+  REGULATION
+  POLITICS
+  OTHER
+}
+
+enum MarketStatus {
+  OPEN
+  CLOSED
+  RESOLVED
+}
+
+enum SignalType {
+  BULLISH_DIVERGENCE
+  BEARISH_DIVERGENCE
+  VOLATILITY_EXPANSION
+  VOLATILITY_COMPRESSION
+  BREAKOUT_MOMENTUM
+  NARRATIVE_ACCELERATION
+}
+
+enum SignalStatus {
+  ACTIVE
+  EXPIRED
+  INVALIDATED
+}
+
+enum VolatilityRegime {
+  LOW
+  NORMAL
+  ELEVATED
+  HIGH
+  EXTREME
+}
+
+enum SentimentLabel {
+  STRONGLY_BEARISH
+  BEARISH
+  NEUTRAL
+  BULLISH
+  STRONGLY_BULLISH
+}
+
+enum ApiKeyTier {
+  FREE
+  PRO
+  INSTITUTIONAL
+}
+
+// ─── Core market entity ───────────────────────────────────────────────────────
+
+model Market {
+  id        String  @id @default(cuid())
+  // Stable identifier from the upstream source (Polymarket condition/market id)
+  externalId String @unique
+  source     String  @default("polymarket")
+
+  title String
+  slug  String  @unique
+  question String?
+  description String?
+
+  category MarketCategory @default(OTHER)
+  marketType MarketType   @default(UNKNOWN)
+  status     MarketStatus @default(OPEN)
+
+  // Primary asset this market references (BTC, ETH, SOL, ...). Null for pure macro/political.
+  asset String?
+
+  // Parsed numeric structure of the market (range bounds, strike, direction window).
+  // Stored as JSON so heterogeneous market shapes share one table.
+  //   UP_DOWN     -> { direction: "up"|"down", windowHours }
+  //   PRICE_RANGE -> { lower, upper }
+  //   HIT_PRICE   -> { strike, comparator: "gte"|"lte" }
+  //   EVENT       -> { event: string }
+  structure Json?
+
+  // YES-outcome probability in [0,1] at last ingest (denormalized hot value).
+  rawProbability Float?
+
+  volumeUsd    Float @default(0)
+  liquidityUsd Float @default(0)
+
+  expiresAt DateTime?
+  resolvedAt DateTime?
+  resolvedOutcome String?
+
+  lastIngestedAt DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  snapshots MarketSnapshot[]
+  signals   SignalMarket[]
+
+  @@index([asset, status])
+  @@index([category, status])
+  @@index([marketType])
+  @@index([expiresAt])
+  @@index([asset, marketType, status])
+}
+
+// ─── Time-series snapshots (the analytics substrate) ───────────────────────────
+
+model MarketSnapshot {
+  id       String @id @default(cuid())
+  marketId String
+  market   Market @relation(fields: [marketId], references: [id], onDelete: Cascade)
+
+  probability  Float
+  volumeUsd    Float
+  liquidityUsd Float
+  // best bid/ask on the YES token if available — used for spread/microstructure.
+  bestBid Float?
+  bestAsk Float?
+
+  capturedAt DateTime @default(now())
+
+  @@index([marketId, capturedAt])
+  @@index([capturedAt])
+}
+
+// ─── Per-asset rolled-up analytics (one current row per asset+horizon) ──────────
+
+model AssetAnalytics {
+  id    String @id @default(cuid())
+  asset String
+
+  // Horizon bucket the metrics describe, e.g. "1d", "7d", "30d".
+  horizon String
+
+  expectedPrice    Float?
+  ciLow            Float?
+  ciHigh           Float?
+  expectedMovePct  Float?
+
+  volatilityScore  Float? // 0..1 normalized
+  volatilityRegime VolatilityRegime @default(NORMAL)
+
+  sentimentScore Float? // -1..1
+  sentimentLabel SentimentLabel @default(NEUTRAL)
+  momentum       Float? // d(prob)/dt smoothed
+  acceleration   Float? // d2(prob)/dt2
+  conviction     Float? // 0..1 (volume + agreement weighted)
+
+  breakoutProbability Float? // 0..1
+
+  // Full computed probability distribution / curve for the asset.
+  //   { points: [{ price, probability, cumulative }], method }
+  distribution Json?
+
+  marketCount Int @default(0)
+  computedAt  DateTime @default(now())
+
+  @@unique([asset, horizon])
+  @@index([asset])
+}
+
+// ─── Trading signals ────────────────────────────────────────────────────────
+
+model Signal {
+  id   String     @id @default(cuid())
+  type SignalType
+  status SignalStatus @default(ACTIVE)
+
+  asset      String?
+  // Multiple assets can be affected by macro/narrative signals.
+  assets     String[] @default([])
+
+  confidence Float // 0..1
+  strength   Float // 0..1 magnitude of the underlying move/mismatch
+  reason     String
+
+  // Arbitrary supporting evidence (metric values, deltas) for explainability.
+  evidence Json?
+
+  // De-dupe / idempotency key so the generator does not spam identical signals.
+  dedupeKey String @unique
+
+  createdAt DateTime @default(now())
+  expiresAt DateTime?
+
+  markets SignalMarket[]
+
+  @@index([asset, status, createdAt])
+  @@index([type, status])
+  @@index([status, createdAt])
+}
+
+// Join table: a signal can reference the specific markets that triggered it.
+model SignalMarket {
+  signalId String
+  marketId String
+  signal   Signal @relation(fields: [signalId], references: [id], onDelete: Cascade)
+  market   Market @relation(fields: [marketId], references: [id], onDelete: Cascade)
+
+  @@id([signalId, marketId])
+  @@index([marketId])
+}
+
+// ─── Narratives (macro themes aggregated across many markets) ───────────────
+
+model Narrative {
+  id   String @id @default(cuid())
+  key  String @unique // stable slug e.g. "eth-etf", "fed-rate-cuts"
+  label String
+  category MarketCategory @default(MACRO)
+
+  // Assets this narrative is bullish/bearish for.
+  affectedAssets String[] @default([])
+
+  aggregateProbability Float  @default(0) // 0..1 volume-weighted
+  momentum             Float  @default(0) // change over window
+  conviction           Float  @default(0) // 0..1
+  marketCount          Int    @default(0)
+
+  // Trailing aggregate probability series for momentum/charts.
+  history Json?
+
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@index([category])
+}
+
+// ─── External price reference (spot) used by the divergence engine ─────────────
+
+model PriceTick {
+  id     String @id @default(cuid())
+  asset  String
+  price  Float
+  source String @default("reference")
+  at     DateTime @default(now())
+
+  @@index([asset, at])
+}
+
+// ─── API keys / auth ──────────────────────────────────────────────────────────
+
+model ApiKey {
+  id        String     @id @default(cuid())
+  // Store only a hash of the key; the plaintext is shown once at creation.
+  keyHash   String     @unique
+  label     String
+  tier      ApiKeyTier @default(FREE)
+  active    Boolean    @default(true)
+  rateLimitPerMin Int  @default(120)
+
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+  revokedAt  DateTime?
+
+  @@index([active])
+}
