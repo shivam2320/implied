@@ -1,6 +1,6 @@
 import type { AssetMarketSet, MarketView } from './types.js';
 import type { ExpectedPriceResult, DistributionPoint, PriceDistribution } from '../types/domain.js';
-import { weightedMean, weightedStd, weightedPercentile, sum } from './math.js';
+import { weightedMean, weightedStd, sum, clamp } from './math.js';
 
 /**
  * Expected Price Engine
@@ -20,11 +20,29 @@ import { weightedMean, weightedStd, weightedPercentile, sum } from './math.js';
  * of the neighbouring bar so the tails contribute finite, sensible mass.
  */
 
-interface Bar {
+export interface Bar {
   lo: number;
   hi: number;
   mid: number;
   weight: number; // probability mass
+}
+
+/** A normalized point on the upside survival function P(price ≥ strike). */
+export interface SurvivalPoint {
+  strike: number;
+  survival: number; // P(price ≥ strike), in [0,1]
+  volumeUsd: number;
+}
+
+// Strikes/ranges implausibly far from spot are almost always mis-parsed or
+// non-price markets (market caps, $1M moonshots). Keep bars within this band of
+// spot so a single tiny-probability outlier can't dominate the expected value.
+const BAND_LOW = 0.15;
+const BAND_HIGH = 6;
+
+export function inBand(mid: number, spot: number | null): boolean {
+  if (spot == null || spot <= 0) return true;
+  return mid >= spot * BAND_LOW && mid <= spot * BAND_HIGH;
 }
 
 function rangeBars(markets: MarketView[]): Bar[] {
@@ -51,6 +69,27 @@ function rangeBars(markets: MarketView[]): Bar[] {
     bars.push({ lo: lower, hi: upper, mid: (lower + upper) / 2, weight: m.probability });
   }
   return bars;
+}
+
+/**
+ * Normalize HIT_PRICE markets into an upside survival curve P(price ≥ strike),
+ * sorted ascending by strike and band-filtered around spot. Shared by the
+ * surface and cliff engines so the "strike → probability" mapping is defined in
+ * exactly one place.
+ */
+export function survivalCurve(set: AssetMarketSet): SurvivalPoint[] {
+  return set.markets
+    .filter((m) => m.marketType === 'HIT_PRICE' && m.structure.kind === 'HIT_PRICE')
+    .map((m) => {
+      const s = m.structure as Extract<MarketView['structure'], { kind: 'HIT_PRICE' }>;
+      return {
+        strike: s.strike,
+        survival: s.comparator === 'gte' ? m.probability : 1 - m.probability,
+        volumeUsd: m.volumeUsd,
+      };
+    })
+    .filter((h) => inBand(h.strike, set.spot))
+    .sort((a, b) => a.strike - b.strike);
 }
 
 /** Build histogram bars from HIT_PRICE survival probabilities. */
@@ -103,7 +142,7 @@ function toDistribution(bars: Bar[], method: PriceDistribution['method']): Price
   const points: DistributionPoint[] = sorted.map((b) => {
     const probability = total > 0 ? b.weight / total : 0;
     cum += probability;
-    return { price: Math.round(b.mid), probability: round4(probability), cumulative: round4(cum) };
+    return { price: roundPrice(b.mid), probability: round4(probability), cumulative: round4(cum) };
   });
   return { method, points };
 }
@@ -112,66 +151,109 @@ function round4(x: number): number {
   return Math.round(x * 10_000) / 10_000;
 }
 
-export function computeExpectedPrice(set: AssetMarketSet): ExpectedPriceResult {
-  const ranges = rangeBars(set.markets);
-  const hits = hitBars(set.markets, set.spot);
+/** Round a price to a sensible precision for its magnitude (BTC vs DOGE). */
+function roundPrice(x: number): number {
+  const a = Math.abs(x);
+  if (a >= 1000) return Math.round(x);
+  if (a >= 1) return Math.round(x * 100) / 100;
+  return Math.round(x * 1_000_000) / 1_000_000;
+}
+
+/**
+ * Select and combine the implied histogram bars for an asset — the single source
+ * of truth for "the implied price distribution". Reused by the tail-risk engine
+ * (via {@link cdfBelow}) so it sees the exact same distribution as expected price.
+ */
+export function impliedBars(set: AssetMarketSet): { bars: Bar[]; method: PriceDistribution['method'] } {
+  const ranges = rangeBars(set.markets).filter((b) => inBand(b.mid, set.spot));
+  const hits = hitBars(set.markets, set.spot).filter((b) => inBand(b.mid, set.spot));
 
   // Prefer ranges (a cleaner partition); supplement/fallback with hit-implied.
-  let bars: Bar[];
-  let method: PriceDistribution['method'];
   if (ranges.length >= 2) {
-    bars = ranges;
-    method = hits.length ? 'mixture' : 'range-weighted';
     if (hits.length) {
-      // Blend: average the two histograms on a shared midpoint basis by simply
-      // concatenating with down-weighted hit bars (ranges dominate).
-      bars = [...ranges, ...hits.map((b) => ({ ...b, weight: b.weight * 0.4 }))];
+      // Blend: concatenate with down-weighted hit bars (ranges dominate).
+      return { bars: [...ranges, ...hits.map((b) => ({ ...b, weight: b.weight * 0.4 }))], method: 'mixture' };
     }
-  } else if (hits.length >= 1) {
-    bars = hits;
-    method = 'hit-implied';
-  } else {
-    return emptyResult(set);
+    return { bars: ranges, method: 'range-weighted' };
   }
+  if (hits.length >= 1) return { bars: hits, method: 'hit-implied' };
+  return { bars: [], method: 'range-weighted' };
+}
 
-  const values = bars.map((b) => b.mid);
-  const weights = bars.map((b) => b.weight);
-  const expectedPrice = weightedMean(values, weights);
-  // Dispersion (std) is consumed separately by the volatility engine via
-  // `impliedDispersion()`; here we only need the central tendency + percentiles.
+/**
+ * Inverse CDF: the price at weighted percentile `q`, treating mass within each
+ * bar as **uniform** (consistent with {@link cdfBelow}). This is more accurate
+ * than interpolating between bar midpoints — percentiles stay inside real strike
+ * ranges instead of being dragged out by distant synthetic-tail midpoints, which
+ * keeps the confidence interval honest. Used for median + CI + forecast.
+ */
+export function barPercentile(bars: Bar[], q: number): number | null {
+  const total = sum(bars.map((b) => b.weight));
+  if (total <= 0) return null;
+  const sorted = [...bars].sort((a, b) => a.lo - b.lo);
+  const target = clamp(q, 0, 1) * total;
+  let cum = 0;
+  for (const b of sorted) {
+    if (cum + b.weight >= target) {
+      const frac = b.weight > 0 ? (target - cum) / b.weight : 0;
+      return b.lo + frac * (b.hi - b.lo);
+    }
+    cum += b.weight;
+  }
+  return sorted[sorted.length - 1]!.hi;
+}
 
-  const ciLow = weightedPercentile(
-    bars.map((b) => ({ value: b.mid, weight: b.weight })),
-    0.1,
-  );
-  const ciHigh = weightedPercentile(
-    bars.map((b) => ({ value: b.mid, weight: b.weight })),
-    0.9,
-  );
+/**
+ * Cumulative implied probability P(price ≤ x) from the histogram, treating mass
+ * within each bar as uniform. Powers the tail-risk engine's downside levels.
+ */
+export function cdfBelow(bars: Bar[], x: number): number {
+  const total = sum(bars.map((b) => b.weight));
+  if (total <= 0) return 0;
+  let below = 0;
+  for (const b of bars) {
+    if (x >= b.hi) below += b.weight;
+    else if (x <= b.lo) continue;
+    else below += b.weight * ((x - b.lo) / (b.hi - b.lo)); // partial bar
+  }
+  return clamp(below / total, 0, 1);
+}
 
-  const reference = set.spot ?? expectedPrice;
-  const expectedMovePct =
-    expectedPrice != null && reference && reference > 0
-      ? ((expectedPrice - reference) / reference) * 100
+export function computeExpectedPrice(set: AssetMarketSet): ExpectedPriceResult {
+  const { bars, method } = impliedBars(set);
+  if (bars.length === 0) return emptyResult(set);
+
+  // Central estimate = MEDIAN (50th percentile of the piecewise-uniform implied
+  // distribution). We deliberately do NOT surface the mean: with the fat upside
+  // tails typical of crypto prediction markets the mean drifts above spot even
+  // when the bulk of the distribution is bearish, which misreads as bullish. The
+  // median tracks where the mass is. CI = 10th/90th of the same distribution.
+  const medianPrice = barPercentile(bars, 0.5);
+  const ciLow = barPercentile(bars, 0.1);
+  const ciHigh = barPercentile(bars, 0.9);
+
+  const reference = set.spot ?? medianPrice;
+  const medianMovePct =
+    medianPrice != null && reference && reference > 0
+      ? ((medianPrice - reference) / reference) * 100
       : null;
 
   return {
     asset: set.asset,
     horizon: set.horizon,
-    expectedPrice: expectedPrice != null ? Math.round(expectedPrice) : null,
-    ciLow: ciLow != null ? Math.round(ciLow) : null,
-    ciHigh: ciHigh != null ? Math.round(ciHigh) : null,
-    expectedMovePct: expectedMovePct != null ? round4(expectedMovePct) : null,
+    medianPrice: medianPrice != null ? roundPrice(medianPrice) : null,
+    ciLow: ciLow != null ? roundPrice(ciLow) : null,
+    ciHigh: ciHigh != null ? roundPrice(ciHigh) : null,
+    medianMovePct: medianMovePct != null ? round4(medianMovePct) : null,
     distribution: toDistribution(bars, method),
     marketCount: bars.length,
-    // std is surfaced to the volatility engine via a side channel below
   };
 }
 
 /** Volatility engine needs the dispersion; expose a thin recompute to avoid coupling. */
 export function impliedDispersion(set: AssetMarketSet): { std: number; mean: number | null } {
-  const ranges = rangeBars(set.markets);
-  const hits = hitBars(set.markets, set.spot);
+  const ranges = rangeBars(set.markets).filter((b) => inBand(b.mid, set.spot));
+  const hits = hitBars(set.markets, set.spot).filter((b) => inBand(b.mid, set.spot));
   const bars = ranges.length >= 2 ? ranges : hits;
   if (bars.length === 0) return { std: 0, mean: null };
   const values = bars.map((b) => b.mid);
@@ -183,10 +265,10 @@ function emptyResult(set: AssetMarketSet): ExpectedPriceResult {
   return {
     asset: set.asset,
     horizon: set.horizon,
-    expectedPrice: null,
+    medianPrice: null,
     ciLow: null,
     ciHigh: null,
-    expectedMovePct: null,
+    medianMovePct: null,
     distribution: null,
     marketCount: 0,
   };

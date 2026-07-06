@@ -27,6 +27,7 @@ export async function signalsRoutes(app: FastifyInstance): Promise<void> {
   app.get(
     '/signals',
     {
+      config: { tier: 'PRO' },
       schema: {
         tags: ['signals'],
         summary: 'Live trading signals with confidence, affected assets and reasoning',
@@ -51,8 +52,84 @@ export async function signalsRoutes(app: FastifyInstance): Promise<void> {
   );
 
   app.get(
+    '/signals/performance',
+    {
+      config: { tier: 'INSTITUTIONAL' },
+      schema: {
+        tags: ['signals'],
+        summary: 'Empirical signal track record: hit rate, avg return, sample size',
+        querystring: z.object({
+          type: SignalTypeEnum.optional(),
+          asset: z
+            .string()
+            .transform((s) => s.toUpperCase())
+            .optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const q = req.query as { type?: z.infer<typeof SignalTypeEnum>; asset?: string };
+      return { data: await service.getPerformance(q) };
+    },
+  );
+
+  app.get(
+    '/backtest',
+    {
+      config: { tier: 'INSTITUTIONAL' },
+      schema: {
+        tags: ['signals'],
+        summary: 'Backtest: hit rate + 95% CI + confidence-bucket breakdown per signal type',
+        querystring: z.object({
+          type: SignalTypeEnum.optional(),
+          asset: z
+            .string()
+            .transform((s) => s.toUpperCase())
+            .optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const q = req.query as { type?: z.infer<typeof SignalTypeEnum>; asset?: string };
+      return { data: await service.getBacktestStats(q) };
+    },
+  );
+
+  app.get(
+    '/signals/regime-performance',
+    {
+      config: { tier: 'INSTITUTIONAL' },
+      schema: {
+        tags: ['signals'],
+        summary: 'Signal performance conditioned on the market regime at fire time',
+        querystring: z.object({ type: SignalTypeEnum.optional() }),
+      },
+    },
+    async (req) => {
+      const q = req.query as { type?: z.infer<typeof SignalTypeEnum> };
+      return { data: await service.getRegimePerformanceStats(q) };
+    },
+  );
+
+  app.get(
+    '/signals/calibration',
+    {
+      config: { tier: 'INSTITUTIONAL' },
+      schema: {
+        tags: ['signals'],
+        summary: 'Confidence calibration: empirical edge per (type, regime, confidence bucket)',
+        querystring: z.object({ type: SignalTypeEnum.optional() }),
+      },
+    },
+    async (req) => {
+      const q = req.query as { type?: z.infer<typeof SignalTypeEnum> };
+      return { data: await service.getCalibrationStats(q) };
+    },
+  );
+
+  app.get(
     '/signals/:id',
-    { schema: { tags: ['signals'], summary: 'Signal detail', params: z.object({ id: z.string() }) } },
+    { config: { tier: 'PRO' }, schema: { tags: ['signals'], summary: 'Signal detail', params: z.object({ id: z.string() }) } },
     async (req) => {
       const { id } = req.params as { id: string };
       const signal = await service.getSignal(id);

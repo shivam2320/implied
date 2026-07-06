@@ -18,6 +18,7 @@ import { logger } from './lib/logger.js';
 import { redis } from './lib/redis.js';
 
 import { authPlugin } from './plugins/auth.js';
+import { entitlementsPlugin } from './plugins/entitlements.js';
 import { errorHandlerPlugin } from './plugins/errorHandler.js';
 import { websocketGateway } from './realtime/ws.gateway.js';
 
@@ -27,6 +28,8 @@ import { assetsRoutes } from './modules/assets/assets.routes.js';
 import { signalsRoutes } from './modules/signals/signals.routes.js';
 import { narrativesRoutes } from './modules/narratives/narratives.routes.js';
 import { volatilityRoutes } from './modules/volatility/volatility.routes.js';
+import { insightsRoutes } from './modules/insights/insights.routes.js';
+import { holdersRoutes } from './modules/holders/holders.routes.js';
 
 /**
  * Builds and wires the Fastify application. Kept separate from `server.ts` so it
@@ -57,6 +60,9 @@ export async function buildApp() {
   // Auth first, so the rate-limiter's keyGenerator can key on the resolved
   // API key (its onRequest hook runs after auth's by registration order).
   await app.register(authPlugin);
+
+  // Tier entitlements (Core/Pro/Institutional) — runs after auth sets req.auth.
+  await app.register(entitlementsPlugin);
 
   // Distributed, per-API-key rate limiting backed by Redis.
   await app.register(rateLimit, {
@@ -105,6 +111,7 @@ export async function buildApp() {
       security: [{ apiKey: [] }],
       tags: [
         { name: 'markets', description: 'Normalized prediction markets' },
+        { name: 'holders', description: 'Per-outcome holder composition' },
         { name: 'assets', description: 'Per-asset derived analytics' },
         { name: 'signals', description: 'Trading signals' },
         { name: 'narratives', description: 'Aggregated macro narratives' },
@@ -124,10 +131,12 @@ export async function buildApp() {
   await app.register(
     async (v1) => {
       await v1.register(marketsRoutes);
+      await v1.register(holdersRoutes);
       await v1.register(assetsRoutes);
       await v1.register(signalsRoutes);
       await v1.register(narrativesRoutes);
       await v1.register(volatilityRoutes);
+      await v1.register(insightsRoutes);
     },
     { prefix: '/v1' },
   );

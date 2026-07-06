@@ -1,9 +1,10 @@
 import { Worker } from 'bullmq';
 import { bullConnection, QUEUE_NAMES } from '../connection.js';
 import { logger } from '../../lib/logger.js';
-import { runAllAnalytics } from '../../analytics/analytics.service.js';
+import { runAllAnalytics, publishRegimeIfChanged } from '../../analytics/analytics.service.js';
 import { runNarratives } from '../../analytics/narrative.engine.js';
 import { generateSignals } from '../../signals/signal.generator.js';
+import { evaluateSignalOutcomes } from '../../signals/signal.performance.js';
 
 /**
  * Processes analytics jobs. Each job runs the full derived-intelligence pipeline:
@@ -21,10 +22,13 @@ export function createAnalyticsWorker(): Worker {
       const bundles = await runAllAnalytics();
       const narratives = await runNarratives();
       const signalStats = await generateSignals(bundles, narratives);
+      const outcomes = await evaluateSignalOutcomes();
+      await publishRegimeIfChanged();
       return {
         assets: bundles.length,
         narratives: narratives.length,
         signals: signalStats,
+        outcomes,
       };
     },
     {

@@ -17,12 +17,12 @@ export async function assetsRoutes(app: FastifyInstance): Promise<void> {
         tags: ['assets'],
         summary: 'Expected price, volatility, sentiment, breakout & probability curve for an asset',
         params: AssetParam,
-        querystring: z.object({ horizon: z.string().default('30d') }),
+        querystring: z.object({ horizon: z.string().optional() }),
       },
     },
     async (req) => {
       const { asset } = req.params as { asset: string };
-      const { horizon } = req.query as { horizon: string };
+      const { horizon } = req.query as { horizon?: string };
       return { data: await service.getAsset(asset, horizon) };
     },
   );

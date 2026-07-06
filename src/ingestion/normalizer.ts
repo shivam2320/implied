@@ -27,6 +27,17 @@ function num(v: string | number | undefined): number {
   return 0;
 }
 
+/**
+ * Choose the end-date string that carries a time-of-day. Polymarket exposes both
+ * `endDate` (usually a full "…T14:00:00Z" timestamp) and `endDateIso` (often
+ * date-only, "2026-06-23"). Date-only would snap an hourly market to midnight and
+ * read as expired — so prefer a value with an explicit time.
+ */
+function pickEndDate(...candidates: Array<string | undefined>): string | null {
+  const present = candidates.filter((c): c is string => !!c);
+  return present.find((c) => /T\d{2}:\d{2}/.test(c)) ?? present[0] ?? null;
+}
+
 /** Extract the YES probability from outcomes/prices, defaulting to the first leg. */
 function extractYesProbability(raw: RawPolymarketMarket): number | null {
   const outcomes = asArray(raw.outcomes);
@@ -64,7 +75,11 @@ export function normalizeMarket(raw: RawPolymarketMarket): NormalizedMarket | nu
   const { category, marketType, asset, structure } = classifyMarket(question, raw.description);
 
   const status: MarketStatus = raw.closed ? 'CLOSED' : 'OPEN';
-  const expiresAt = raw.endDateIso ?? raw.endDate;
+  // Prefer whichever end-date field carries a time-of-day. Polymarket's
+  // `endDateIso` is often date-only ("2026-06-23"), which would collapse an
+  // hourly market ("…10AM ET", real end 14:00Z) to midnight and make it look
+  // already-expired. `endDate` usually has the full timestamp.
+  const expiresAt = pickEndDate(raw.endDate, raw.endDateIso);
 
   const volumeUsd = raw.volumeNum ?? num(raw.volume);
   const liquidityUsd = raw.liquidityNum ?? num(raw.liquidity);

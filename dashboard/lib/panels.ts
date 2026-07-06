@@ -1,0 +1,358 @@
+// Pure HTML-string renderers for each panel, ported from the static dashboard.
+// They take already-fetched data and return markup injected via dangerouslySetInnerHTML.
+import { num, usd, pct, cls, sigClass, hz, band } from './format';
+
+const EMPTY = '<div class="empty">No data yet</div>';
+
+// Colour helper for a bullish/bearish label.
+const leanColor = (l: any) => (sigClass(l) === 'up' ? 'green' : sigClass(l) === 'down' ? 'red' : '');
+
+export function renderSnapshotChips(a: string, d: any, ds?: any, dsm?: any): string {
+  if (!d) return '<span class="chip muted">no data — run the worker</span>';
+  const volC = d.volatility.regime === 'HIGH' || d.volatility.regime === 'EXTREME' ? 'red' : d.volatility.signal === 'EXPANSION' ? 'gold' : 'green';
+  // Overview leads with the daily-timeframe sentiment (falls back to overall).
+  const sLabel = ds ? ds.sentimentLabel : d.sentiment.label, sTag = ds ? 'daily' : 'overall';
+  const smLean = dsm ? dsm.lean : null;
+  return (
+    `<span class="chip">Sentiment (${sTag}): <b class="${leanColor(sLabel) || 'muted'}">${hz(sLabel)}</b></span>` +
+    `<span class="chip">Smart money (daily): <b class="${smLean ? leanColor(smLean) || 'muted' : 'muted'}">${smLean ? hz(smLean) : '—'}</b></span>` +
+    `<span class="chip">Volatility: <b class="${volC}">${hz(d.volatility.regime)}</b>${d.volatility.signal && d.volatility.signal !== 'STABLE' ? ' · ' + hz(d.volatility.signal) : ''}</span>` +
+    `<span class="chip">Spot: <b class="mono">${usd(d.spot_reference)}</b></span>` +
+    `<span class="chip muted">horizon ${d.horizon} · ${d.market_count} markets</span>`
+  );
+}
+
+export function renderSnapshotStats(d: any, ds?: any, dsm?: any): string {
+  if (!d) return '';
+  const volC = d.volatility.regime === 'HIGH' || d.volatility.regime === 'EXTREME' ? 'red' : d.volatility.signal === 'EXPANSION' ? 'gold' : 'green';
+  const sLabel = ds ? ds.sentimentLabel : d.sentiment.label, sScore = ds ? ds.score : d.sentiment.score, sTag = ds ? 'daily' : 'overall';
+  const stat = (k: string, v: string, s: string, c = '') => `<div class="stat"><div class="k">${k}</div><div class="v ${c}">${v}</div><div class="s">${s || ''}</div></div>`;
+  return (
+    stat('Sentiment · ' + sTag, num(sScore), hz(sLabel), leanColor(sLabel)) +
+    stat('Smart money · daily', dsm ? hz(dsm.lean) : '—', dsm ? 'lean ' + num(dsm.smartMoneySentiment) : 'insufficient', dsm ? leanColor(dsm.lean) : '') +
+    stat('Volatility (flow)', num(d.volatility.score, 0) + ' / 100', hz(d.volatility.regime) + (d.volatility.signal && d.volatility.signal !== 'STABLE' ? ' · ' + hz(d.volatility.signal) : ''), volC) +
+    stat('Confidence', num(d.confidence_score, 0) + ' / 100', 'read reliability') +
+    stat('Tail risk', num(d.tail_risk_score, 0) + ' / 100', 'crash-risk score', d.tail_risk_score > 50 ? 'red' : '')
+  );
+}
+
+export function renderMetrics(d: any, ds?: any, dsm?: any): string {
+  if (!d) return EMPTY;
+  const card = (k: string, v: string, s: string, c = '') => `<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div><div class="s">${s || ''}</div></div>`;
+  const sLabel = ds ? ds.sentimentLabel : d.sentiment.label, sScore = ds ? ds.score : d.sentiment.score, sTag = ds ? 'daily' : 'overall';
+  return (
+    card('Spot price', usd(d.spot_reference), 'reference') +
+    card('Sentiment · ' + sTag, hz(sLabel), 'score ' + num(sScore), leanColor(sLabel)) +
+    card('Smart money · daily', dsm ? hz(dsm.lean) : '—', dsm ? 'lean ' + num(dsm.smartMoneySentiment) : 'insufficient', dsm ? leanColor(dsm.lean) : '') +
+    card('Confidence', num(d.confidence_score, 0) + ' / 100', 'read reliability') +
+    card('Volatility', hz(d.volatility.regime), num(d.volatility.score, 0) + ' / 100', d.volatility.regime === 'HIGH' || d.volatility.regime === 'EXTREME' ? 'red' : d.volatility.signal === 'EXPANSION' ? 'gold' : '') +
+    card('Outcome uncertainty', d.outcome_uncertainty && d.outcome_uncertainty.regime ? hz(d.outcome_uncertainty.regime) : '—', d.outcome_uncertainty && d.outcome_uncertainty.score != null ? num(d.outcome_uncertainty.score * 100, 0) + ' / 100' : '') +
+    card('Trend', band(d.sentiment.trend_strength == null ? null : d.sentiment.trend_strength * 100), '24h change ' + (d.sentiment.change_24h == null ? '—' : (d.sentiment.change_24h >= 0 ? '+' : '') + num(d.sentiment.change_24h, 2)), cls(d.sentiment.change_24h)) +
+    card('Consensus', num(d.market_consensus_strength, 0) + ' / 100', hz(d.conviction_label)) +
+    card('Breakout odds', num(d.breakout_probability * 100, 0) + '%', 'chance of an upside break') +
+    card('Tail risk', num(d.tail_risk_score, 0) + ' / 100', 'crash-risk score', d.tail_risk_score > 50 ? 'red' : '')
+  );
+}
+
+export function renderSentimentDetail(d: any): string {
+  if (!d) return EMPTY;
+  const s = d.sentiment;
+  const c = sigClass(s.label) === 'up' ? 'green' : sigClass(s.label) === 'down' ? 'red' : 'gold';
+  const chg = (v: any) => (v == null ? '—' : `<span class="${cls(v)}">${(v >= 0 ? '+' : '') + num(v, 3)}</span>`);
+  return (
+    `<div style="font-size:26px;font-weight:800" class="${c}">${hz(s.label)} <span class="sticker">score ${num(s.score)}</span></div>
+     <div class="scalerow" style="margin-top:10px"><div class="lbl">Trend strength</div><div class="track"><span style="width:${(s.trend_strength || 0) * 100}%;background:var(--${c})"></span></div><div class="val mono">${num((s.trend_strength || 0) * 100, 0)}</div></div>
+     <div class="scalerow"><div class="lbl">Conviction</div><div class="track"><span style="width:${(s.conviction || 0) * 100}%;background:var(--blue)"></span></div><div class="val mono">${num(s.conviction)}</div></div>
+     <div class="legend" style="margin-top:10px">
+       <span>Δ1h ${chg(s.change_1h)}</span><span>Δ4h ${chg(s.change_4h)}</span><span>Δ24h ${chg(s.change_24h)}</span>
+       <span>Momentum <span class="${cls(s.momentum)}">${num(s.momentum, 4)}</span></span>
+       <span>Accel <span class="${cls(s.acceleration)}">${num(s.acceleration, 4)}</span></span></div>
+     <div class="sticker" style="margin-top:8px">Breakout odds <b>${num(d.breakout_probability * 100, 0)}%</b> · chance of an upside break</div>`
+  );
+}
+
+export function renderSentimentTimeframes(s: any): string {
+  if (!s) return EMPTY;
+  const clr = (l: string) => (sigClass(l) === 'up' ? 'green' : sigClass(l) === 'down' ? 'red' : 'gold');
+  const head = s.label
+    ? `<div style="font-size:22px;font-weight:800" class="${clr(s.label)}">${hz(s.label)}<span class="sticker"> · overall · score ${num(s.score)}</span></div>`
+    : '';
+  const rows = (s.timeframes || [])
+    .map((t: any) => {
+      if (t.score == null)
+        return `<tr><td style="text-align:left">${t.label}</td><td colspan="2" class="muted">insufficient data</td></tr>`;
+      return `<tr>
+        <td style="text-align:left">${t.label} <span class="muted" style="font-size:10px">${t.marketCount} mkts</span></td>
+        <td><span class="pill ${sigClass(t.sentimentLabel)}">${hz(t.sentimentLabel)}</span> <span class="mono">${num(t.score)}</span></td>
+        <td class="mono ${cls(t.momentum)}">${t.momentum == null ? '—' : num(t.momentum, 4)}</td></tr>`;
+    })
+    .join('');
+  return `${head}
+    <div class="sticker" style="margin:12px 0 4px">SENTIMENT BY TIMEFRAME — −1 bearish · +1 bullish</div>
+    <table><tr><th>Timeframe</th><th>Sentiment</th><th>Momentum</th></tr><tbody>${rows}</tbody></table>`;
+}
+
+export function renderVolDetail(d: any): string {
+  if (!d) return EMPTY;
+  const v = d.volatility, u = d.outcome_uncertainty || {};
+  const sc = (lbl: string, val: string, frac: number, color: string) =>
+    `<div class="scalerow"><div class="lbl">${lbl}</div><div class="track"><span style="width:${Math.max(0, Math.min(100, frac * 100))}%;background:var(--${color})"></span></div><div class="val mono">${val}</div></div>`;
+  const volC = v.regime === 'HIGH' || v.regime === 'EXTREME' ? 'red' : v.signal === 'EXPANSION' ? 'gold' : 'green';
+  return (
+    `<div style="font-size:26px;font-weight:800" class="${volC}">${num(v.score, 0)}<span class="sticker"> / 100 · ${hz(v.regime)}${v.signal && v.signal !== 'STABLE' ? ' · ' + hz(v.signal) : ''}</span></div>
+     <div style="margin-top:10px">
+       ${sc('Velocity', num(v.probability_velocity, 2), Math.min(1, (v.probability_velocity || 0) / 0.2), 'gold')}
+       ${sc('Acceleration', num(v.repricing_acceleration, 2), Math.min(1, Math.abs(v.repricing_acceleration || 0) / 0.1), 'gold')}
+       ${sc('Density', num((v.repricing_density || 0) * 100, 0), v.repricing_density || 0, 'blue')}
+       ${sc('Disagreement', num((v.cross_market_disagreement || 0) * 100, 0), v.cross_market_disagreement || 0, 'purple')}
+       ${sc('Drift', num((v.distribution_drift || 0) * 100, 0), v.distribution_drift || 0, 'blue')}
+       ${sc('Capital', num((v.capital_score || 0) * 100, 0), v.capital_score || 0, 'muted')}
+     </div>
+     <div class="sticker" style="margin:12px 0 4px">OUTCOME UNCERTAINTY — belief dispersion (${hz(u.regime)})</div>
+     ${sc('Score', num((u.score || 0) * 100, 0), u.score || 0, 'purple')}
+     ${sc('Dispersion', num((u.dispersion || 0) * 100, 0), u.dispersion || 0, 'muted')}
+     ${sc('Entropy', num((u.entropy || 0) * 100, 0), u.entropy || 0, 'muted')}
+     ${sc('Indecision', num((u.directional_indecision || 0) * 100, 0), u.directional_indecision || 0, 'muted')}`
+  );
+}
+
+export function renderRegime(r: any): string {
+  if (!r) return EMPTY;
+  const ax = r.axes || { risk: r.riskOnScore, liquidity: 50, regulatory: 50 };
+  const axisRow = (lbl: string, score: number, hi: string, lo: string) => {
+    const dev = score - 50;
+    const c = Math.abs(dev) < 10 ? 'muted' : dev > 0 ? 'green' : 'red';
+    return `<div class="scalerow"><div class="lbl">${lbl}</div>
+      <div class="track"><span style="width:${score}%;background:var(--${c === 'muted' ? 'muted' : c})"></span></div>
+      <div class="val mono ${c}">${score >= 50 ? hi : lo}</div></div>`;
+  };
+  const headColor = r.state && (r.state.includes('ON') || r.state.includes('EXPANSION') || r.state.includes('OPTIMISM')) ? 'green'
+    : r.state && (r.state.includes('OFF') || r.state.includes('CONTRACTION') || r.state.includes('FEAR')) ? 'red' : 'gold';
+  return `
+    <div style="font-size:22px;font-weight:800" class="${headColor}">${hz(r.state || r.regime)}</div>
+    ${axisRow('Risk', ax.risk, 'Risk-On', 'Risk-Off')}
+    ${axisRow('Liquidity', ax.liquidity, 'Expanding', 'Contracting')}
+    ${axisRow('Regulatory', ax.regulatory, 'Optimism', 'Fear')}
+    <div class="legend" style="margin-top:10px">
+      <span>Sentiment ${num(r.components?.cryptoSentiment)}</span><span>Fed ${num(r.components?.fedEasing)}</span>
+      <span>ETF ${num(r.components?.etfApproval)}</span><span>Crackdown ${num(r.components?.crackdown)}</span></div>`;
+}
+
+export function renderOverview(rows: any[]): string {
+  if (!rows || !rows.length) return '<div class="empty">No assets yet — run the worker</div>';
+  const head = '<tr><th>Asset</th><th>Spot</th><th>Sentiment</th><th>Δ24h</th><th>Smart$</th><th>Flow</th><th>Conf</th><th>Tail</th></tr>';
+  const smIcon = (d: any) => d.smart_money.accumulation ? '<span class="green" title="accumulation">▲ accum</span>'
+    : d.smart_money.gap == null ? '—' : (d.smart_money.gap > 0.05 ? '<span class="green">lead+</span>' : d.smart_money.gap < -0.05 ? '<span class="red">lead−</span>' : '<span class="muted">flat</span>');
+  const body = rows.map((d) => `<tr class="click" data-a="${d.asset}">
+    <td><b>${d.asset}</b></td><td class="mono">${usd(d.spot_reference)}</td>
+    <td><span class="pill ${sigClass(d.sentiment.label)}">${hz(d.sentiment.label)}</span></td>
+    <td class="mono ${cls(d.sentiment.change_24h)}">${d.sentiment.change_24h == null ? '—' : (d.sentiment.change_24h >= 0 ? '+' : '') + num(d.sentiment.change_24h, 2)}</td>
+    <td>${smIcon(d)}</td>
+    <td class="mono ${cls(d.flow && d.flow.belief_flow)}">${d.flow && d.flow.belief_flow != null ? num(d.flow.belief_flow, 1) : '—'}</td>
+    <td class="mono">${num(d.confidence_score, 0)}</td>
+    <td class="mono ${d.tail_risk_score > 50 ? 'red' : ''}">${num(d.tail_risk_score, 0)}</td></tr>`).join('');
+  return `<table>${head}<tbody>${body}</tbody></table>`;
+}
+
+export function renderSkew(s: any): string {
+  if (!s || s.skew == null) return '<div class="empty">No spot/markets</div>';
+  return `
+    <div style="font-size:24px;font-weight:800" class="${s.bias === 'UPSIDE' ? 'green' : s.bias === 'DOWNSIDE' ? 'red' : 'gold'}">${hz(s.bias)} ${num(s.skew)}×</div>
+    <div class="scalerow"><div class="lbl green">Upside</div><div class="track"><span style="width:${Math.min(100, s.upsideTail)}%;background:var(--green)"></span></div><div class="val mono">${num(s.upsideTail, 1)}%</div></div>
+    <div class="scalerow"><div class="lbl red">Downside</div><div class="track"><span style="width:${Math.min(100, s.downsideTail)}%;background:var(--red)"></span></div><div class="val mono">${num(s.downsideTail, 1)}%</div></div>
+    <div class="sticker" style="margin-top:6px">tail mass beyond ±10% of spot</div>`;
+}
+
+export function renderPositioning(p: any): string {
+  if (!p) return EMPTY;
+  return `
+    <div class="bar" style="height:16px;margin:8px 0">
+      <span style="width:${p.bullish}%;background:var(--green)"></span>
+      <span style="width:${p.neutral}%;background:var(--muted)"></span>
+      <span style="width:${p.bearish}%;background:var(--red)"></span></div>
+    <div class="legend">
+      <span><i style="background:var(--green)"></i>Bullish ${num(p.bullish, 1)}%</span>
+      <span><i style="background:var(--muted)"></i>Neutral ${num(p.neutral, 1)}%</span>
+      <span><i style="background:var(--red)"></i>Bearish ${num(p.bearish, 1)}%</span></div>
+    <div class="sticker" style="margin-top:8px">${p.marketCount} directional markets · volume-weighted</div>`;
+}
+
+export function renderSmart(s: any): string {
+  if (!s || s.smartMoneySentiment == null) return '<div class="empty">Too few markets</div>';
+  const leanClr = (l: string) => (sigClass(l) === 'up' ? 'green' : sigClass(l) === 'down' ? 'red' : 'gold');
+  // Headline directional verdict — is smart money bullish or bearish on the asset?
+  const head = s.verdict
+    ? `<div style="font-size:24px;font-weight:800" class="${leanClr(s.verdict)}">${hz(s.verdict)}<span class="sticker"> · smart money on ${s.asset || ''} · ${num(s.smartMoneySentiment)}</span></div>`
+    : '';
+  // Smart-money lean per timeframe, retail alongside as context.
+  const tfRows = (s.timeframes || [])
+    .map((t: any) => {
+      if (t.smartMoneySentiment == null)
+        return `<tr><td style="text-align:left">${t.label}</td><td colspan="3" class="muted">insufficient data</td></tr>`;
+      const div =
+        t.signal && t.signal !== 'ALIGNED'
+          ? `<span class="pill ${sigClass(t.signal)}" title="smart vs retail divergence">${hz(t.signal)}</span>`
+          : '<span class="muted">aligned</span>';
+      return `<tr>
+        <td style="text-align:left">${t.label} <span class="muted" style="font-size:10px">${t.marketCount} mkts</span></td>
+        <td><span class="pill ${sigClass(t.lean)}">${hz(t.lean)}</span> <span class="mono">${num(t.smartMoneySentiment)}</span></td>
+        <td class="mono muted">${t.retailSentiment == null ? '—' : num(t.retailSentiment)}</td>
+        <td>${div}</td></tr>`;
+    })
+    .join('');
+  return `
+    ${head}
+    <div style="margin-top:8px"><span class="pill ${sigClass(s.signal)}">${hz(s.signal)}</span> <span class="sticker">overall gap ${num(s.gap)}</span></div>
+    <div class="sticker" style="margin:12px 0 4px">SMART-MONEY LEAN BY TIMEFRAME — 0.50 = neutral</div>
+    <table><tr><th>Timeframe</th><th>Smart money</th><th>Retail</th><th>Divergence</th></tr><tbody>${tfRows}</tbody></table>
+    <div class="legend" style="margin-top:8px">
+      <span>Momentum <span class="${cls(s.momentum)}">${s.momentum == null ? '—' : num(s.momentum, 3)}</span></span>
+      ${s.accumulation ? '<span class="green">▲ accumulation</span>' : ''}</div>
+    <div class="sticker" style="margin-top:4px">${s.smartMarketCount} smart / ${s.retailMarketCount} retail · ${s.proxy === 'holders' ? 'real holder AUM' : 'depth proxy'}</div>`;
+}
+
+export function renderHolders(h: any): string {
+  if (!h || !h.outcomes || !h.outcomes.length) return '<div class="empty">No holder data for this market</div>';
+  const outs = h.outcomes;
+  // yes/no up-or-down markets → Up/Down; otherwise show the raw outcome label.
+  const side = (l: string) => { const s = String(l).toLowerCase(); return s === 'yes' ? 'Up' : s === 'no' ? 'Down' : hz(l); };
+  const segColor = (nm: string) => (nm === 'Up' ? 'green' : nm === 'Down' ? 'red' : 'blue');
+  const total = outs.reduce((a: number, o: any) => a + (o.aum_usd || 0), 0) || 1;
+  const ws = outs.map((o: any) => ({ ...o, name: side(o.label), share: ((o.aum_usd || 0) / total) * 100 }));
+  const sorted = [...ws].sort((a, b) => (b.aum_usd || 0) - (a.aum_usd || 0));
+  const top = sorted[0], second = sorted[1];
+  // Lean = which side holds more capital; near-even reads Balanced.
+  const diff = top && second ? top.share - second.share : 0;
+  const leanLabel = diff < 6 ? 'Balanced' : `${top.name} leads`;
+  const pillCls = diff < 6 ? 'flat' : top.name === 'Up' ? 'up' : top.name === 'Down' ? 'down' : 'flat';
+
+  const bar = ws.map((o: any) => `<span style="width:${o.share}%;background:var(--${segColor(o.name)})" title="${o.name} ${num(o.share, 1)}%"></span>`).join('');
+  const legend = ws.map((o: any) => `<span><i style="background:var(--${segColor(o.name)})"></i>${o.name} ${num(o.share, 1)}% · ${usd(o.aum_usd)}</span>`).join('');
+
+  // "Big money" = whale + dolphin share of each side's holders (informed-capital tilt).
+  const bigPct = (o: any) => { const c = o.composition || {}; return ((c.whales?.pct) || 0) + ((c.dolphins?.pct) || 0); };
+  const comp = ws.map((o: any) => `<div class="scalerow"><div class="lbl ${segColor(o.name)}" style="min-width:52px">${o.name}</div>
+      <div class="track"><span style="width:${Math.min(100, bigPct(o))}%;background:var(--${segColor(o.name)})"></span></div>
+      <div class="val mono">${num(bigPct(o), 0)}% big$</div></div>`).join('');
+
+  const holders = ws
+    .flatMap((o: any) => (o.top_holders || []).map((t: any) => ({ ...t, sd: o.name })))
+    .sort((a: any, b: any) => (b.aum_usd || 0) - (a.aum_usd || 0))
+    .slice(0, 6);
+  const rows = holders.map((t: any) => `<tr><td style="text-align:left">${t.name || (t.wallet_address ? t.wallet_address.slice(0, 8) + '…' : '—')}</td>
+    <td><span class="pill ${t.sd === 'Up' ? 'up' : t.sd === 'Down' ? 'down' : 'flat'}">${t.sd}</span></td>
+    <td class="mono muted">${hz(t.holder_class)}</td>
+    <td class="mono">${usd(t.aum_usd)}</td>
+    <td class="mono ${cls(t.pnl_usd)}">${t.pnl_usd == null ? '—' : usd(t.pnl_usd)}</td></tr>`).join('');
+
+  const totalHolders = outs.reduce((a: number, o: any) => a + (o.holders || 0), 0);
+  return `
+    <div><span class="pill ${pillCls}">${leanLabel}</span> <span class="sticker">${usd(top?.aum_usd)} vs ${usd(second?.aum_usd)} AUM</span></div>
+    <div class="bar" style="height:16px;margin:10px 0">${bar}</div>
+    <div class="legend">${legend}</div>
+    <div class="sticker" style="margin:12px 0 4px">BIG MONEY SHARE — whales + dolphins by side</div>
+    ${comp}
+    <div class="sticker" style="margin:12px 0 4px">TOP HOLDERS</div>
+    <table><tr><th>Holder</th><th>Side</th><th>Class</th><th>AUM</th><th>PnL</th></tr><tbody>${rows}</tbody></table>
+    <div class="sticker" style="margin-top:6px">${totalHolders} holders · real per-wallet AUM${h.market?.question ? ' · ' + h.market.question : ''}</div>`;
+}
+
+export function renderTail(t: any): string {
+  if (!t || !t.downsideLevels || !t.downsideLevels.length) return '<div class="empty">No spot/markets</div>';
+  const rows = t.downsideLevels.map((l: any) => `<div class="scalerow"><div class="lbl">-${l.dropPct}% </div>
+    <div class="track"><span style="width:${l.probability * 100}%;background:var(--red)"></span></div>
+    <div class="val mono">${num(l.probability * 100, 1)}%</div></div>`).join('');
+  // Severity metrics (return-space). Null until the distribution has tail mass.
+  const sev = (lbl: string, v: any) => (v == null ? '' : `<span>${lbl} <b class="red">${num(v, 1)}%</b></span>`);
+  const conc = t.tailConcentration == null ? '' : `<span>tail conc <b class="${t.tailConcentration >= 0.4 ? 'red' : 'muted'}">${num(t.tailConcentration, 2)}</b></span>`;
+  return `<div style="font-size:24px;font-weight:800" class="${t.tailRiskScore > 50 ? 'red' : 'gold'}">${num(t.tailRiskScore, 0)}<span class="sticker"> / 100 crash score</span></div>
+    <div style="margin-top:8px">${rows}</div>
+    <div class="legend" style="margin-top:8px">${sev('Severity (worst 10%)', t.tailSeverity)} ${sev('VaR95', t.var95)} ${sev('ES95', t.expectedShortfall95)} ${conc}</div>
+    <div class="sticker" style="margin-top:4px">P(price ≤ spot − x) · severity = avg loss if the tail hits</div>`;
+}
+
+export function renderLevels(lv: any): string {
+  if (!lv) return EMPTY;
+  const row = (l: any, color: string, tag: string) => `<div class="scalerow"><div class="lbl ${l.strength === 'decent' ? 'muted' : color}" style="width:auto;min-width:60px">${tag}</div>
+      <div class="val mono" style="width:auto;flex:1;text-align:left">${usd(l.price)}</div>
+      <div class="sticker" style="width:auto">${hz(l.strength)} · ${num(l.certainty * 100, 1)}%</div></div>`;
+  const bandRow = (b: any, tier: string) => b ? `<div class="scalerow"><div class="lbl gold" style="width:auto;min-width:60px">RANGE</div>
+      <div class="val mono" style="width:auto;flex:1;text-align:left">${usd(b.low)}–${usd(b.high)}</div>
+      <div class="sticker" style="width:auto">${hz(tier)}</div></div>` : '';
+  const rangeRows = (rg: any) => rg ? bandRow(rg.decent, 'decent') + bandRow(rg.strong, 'strong') + bandRow(rg.very_strong, 'very_strong') : '';
+  const block = (w: any, title: string) => {
+    if (!w) return '';
+    const rg = rangeRows(w.range);
+    const r = (w.resistance || []).slice(0, 5).map((l: any) => row(l, 'red', 'R')).join('');
+    const s = (w.support || []).slice(0, 5).map((l: any) => row(l, 'green', 'S')).join('');
+    const body = rg || r || s ? rg + r + s : `<div class="empty">no qualifying strikes (${w.market_count} mkts)</div>`;
+    return `<div style="margin-bottom:12px"><div class="muted" style="font-size:11px;margin-bottom:4px">${title} <span class="sticker">${w.window}</span></div>${body}</div>`;
+  };
+  return block(lv.hourly, 'HOURLY') + block(lv.daily, 'DAILY (intraday)') + block(lv.weekly, 'WEEKLY (swing)') + block(lv.monthly, 'MONTHLY (position)') +
+    `<div class="sticker">levels tiered decent / strong / very strong by how sure the market is</div>`;
+}
+
+export function renderFlow(f: any): string {
+  const rows = f?.markets || [];
+  if (!rows.length) return '<div class="empty">Awaiting 24h history</div>';
+  const body = rows.map((r: any) => `<tr><td style="text-align:left;white-space:normal;max-width:300px">${r.title}</td>
+    <td>${r.asset || '—'}</td>
+    <td class="mono ${cls(r.beliefFlow)}">${r.beliefFlow >= 0 ? '+' : ''}${num(r.beliefFlow, 1)}</td>
+    <td class="mono ${cls(r.change24h)}">${r.change24h == null ? '—' : (r.change24h >= 0 ? '+' : '') + num(r.change24h * 100, 1) + 'pt'}</td>
+    <td class="mono muted">${num(r.informationVelocity * 100, 2)}</td></tr>`).join('');
+  // by_asset is scoped to the selected asset → show its net / gross / breadth.
+  const a = (f.by_asset || [])[0];
+  const breadth = a
+    ? `<span class="${cls(a.netBeliefFlow)}">net ${a.netBeliefFlow >= 0 ? '+' : ''}${num(a.netBeliefFlow, 1)}</span>` +
+      ` · <span class="muted">gross ${num(a.grossBeliefFlow, 1)}</span>` +
+      (a.flowConcentration != null
+        ? ` · <span class="muted">breadth HHI ${num(a.flowConcentration, 2)}${a.flowConcentration >= 0.4 ? ' (concentrated)' : a.flowConcentration <= 0.15 ? ' (broad)' : ''}, top-3 ${num(a.top3FlowShare * 100, 0)}%</span>`
+        : '')
+    : '';
+  return `<table><tr><th>Market</th><th>Asset</th><th>Belief Flow</th><th>24h Δ</th><th>Velocity/h</th></tr><tbody>${body}</tbody></table>
+    <div class="legend" style="margin-top:8px">${breadth}</div>`;
+}
+
+export function renderDivergences(rows: any[]): string {
+  if (!rows || !rows.length) return '<div class="empty">No divergences right now</div>';
+  const body = rows.map((c) => `<tr>
+    <td><span class="pill ${c.direction === 'LONG' ? 'up' : 'down'}">${c.direction}</span></td>
+    <td>${c.asset}</td><td style="text-align:left">${hz(c.case)}</td>
+    <td class="mono">${num(c.confidence * 100, 0)}</td>
+    <td style="text-align:left;white-space:normal;max-width:360px;color:var(--muted)">${c.rationale}</td></tr>`).join('');
+  return `<table><tr><th>Dir</th><th>Asset</th><th>Case</th><th>Conf</th><th>Rationale</th></tr><tbody>${body}</tbody></table>`;
+}
+
+export function renderSignals(rows: any[]): string {
+  if (!rows || !rows.length) return '<div class="empty">No active signals</div>';
+  const head = '<tr><th>Signal</th><th>Asset</th><th>Conf</th><th>Strength</th><th>Rarity</th><th>Hit%</th><th>n</th><th>Reason</th></tr>';
+  const body = rows.map((s) => `<tr>
+    <td><span class="pill ${sigClass(s.signal)}">${hz(s.signal)}</span></td>
+    <td>${s.asset || '—'}</td><td class="mono">${num(s.confidence * 100, 0)}</td>
+    <td class="mono">${s.quality ? s.quality.strength : '—'}</td>
+    <td class="mono">${s.quality && s.quality.rarity != null ? s.quality.rarity : '—'}</td>
+    <td class="mono">${s.performance && s.performance.historical_hit_rate != null ? num(s.performance.historical_hit_rate, 0) : '—'}</td>
+    <td class="mono muted">${s.performance ? s.performance.sample_size : 0}</td>
+    <td style="text-align:left;white-space:normal;max-width:520px;color:var(--muted)">${s.reason || ''}</td></tr>`).join('');
+  return `<table>${head}<tbody>${body}</tbody></table>`;
+}
+
+export function renderSurprises(rows: any[]): string {
+  if (!rows || !rows.length) return '<div class="empty">Awaiting 24h history</div>';
+  const body = rows.map((r) => `<tr><td style="text-align:left;white-space:normal;max-width:300px">${r.title}</td>
+    <td>${r.asset || '—'}</td><td class="mono">${num(r.probability * 100, 0)}%</td>
+    <td class="mono ${cls(r.change24h)}">${r.change24h == null ? '—' : (r.change24h >= 0 ? '+' : '') + num(r.change24h * 100, 1) + 'pt'}</td>
+    <td class="mono ${cls(r.surprise)}">${r.surprise == null ? '—' : (r.surprise >= 0 ? '+' : '') + num(r.surprise * 100, 1) + 'pt'}</td></tr>`).join('');
+  return `<table><tr><th>Market</th><th>Asset</th><th>Prob</th><th>24h Δ</th><th>Surprise</th></tr><tbody>${body}</tbody></table>`;
+}
+
+export function renderNarratives(rows: any[]): string {
+  if (!rows || !rows.length) return '<div class="empty">No narratives</div>';
+  rows = [...rows].sort((a, b) => Math.abs(b.velocity_48h_pct || 0) - Math.abs(a.velocity_48h_pct || 0));
+  const body = rows.map((n) => `<tr><td style="text-align:left">${n.label}</td>
+    <td class="mono">${num(n.aggregate_probability * 100, 0)}%</td>
+    <td class="mono ${cls(n.velocity_48h_pct)}">${pct(n.velocity_48h_pct, 1)}</td>
+    <td class="mono ${cls(n.capital_flow)}">${n.capital_flow == null ? '—' : num(n.capital_flow, 1)}</td>
+    <td class="mono">${num(n.conviction, 2)}</td></tr>`).join('');
+  return `<table><tr><th>Narrative</th><th>Prob</th><th>Vel 48h</th><th>Cap Flow</th><th>Conv</th></tr><tbody>${body}</tbody></table>`;
+}

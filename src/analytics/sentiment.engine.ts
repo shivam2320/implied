@@ -2,6 +2,7 @@ import type { SentimentLabel } from '@prisma/client';
 import type { AssetMarketSet, MarketView } from './types.js';
 import type { SentimentResult, BreakoutResult } from '../types/domain.js';
 import { clamp, ratePerHour, tanhScale, weightedMean } from './math.js';
+import { TIMEFRAME_BUCKETS, marketsInTimeframe, type Timeframe } from './timeframes.js';
 
 /**
  * Sentiment Engine
@@ -20,7 +21,7 @@ import { clamp, ratePerHour, tanhScale, weightedMean } from './math.js';
  */
 
 /** A market's contribution to "bullish probability" in [0,1], or null if N/A. */
-function bullishProbability(m: MarketView, spot: number | null): number | null {
+export function bullishProbability(m: MarketView): number | null {
   switch (m.marketType) {
     case 'UP_DOWN':
       return m.structure.kind === 'UP_DOWN' && m.structure.direction === 'down'
@@ -28,20 +29,77 @@ function bullishProbability(m: MarketView, spot: number | null): number | null {
         : m.probability;
     case 'HIT_PRICE': {
       if (m.structure.kind !== 'HIT_PRICE') return m.probability;
-      const upside =
-        spot == null ? m.structure.comparator === 'gte' : m.structure.strike >= spot;
-      // Probability of an *upside* outcome is bullish; downside hit is bearish.
-      if (m.structure.comparator === 'gte') return upside ? m.probability : 1 - m.probability;
-      return upside ? 1 - m.probability : m.probability;
+      // Directional reading of the YES probability:
+      //   • gte ("reach $K", K usually > spot): reaching higher is bullish → p
+      //   • lte ("dip to $K", K usually < spot): NOT dipping is bullish → 1 − p
+      return m.structure.comparator === 'gte' ? m.probability : 1 - m.probability;
     }
     default:
       return null;
   }
 }
 
+// |strike − spot| / spot below this ⇒ at-the-money coin-flip, not directional.
+const ATM_BAND = 0.01;
+
+/**
+ * Directional skew of the "above $X" / "dip to $X" threshold ladder, comparing
+ * the odds of breaking UP vs DOWN at distance from spot. An "above $60k at 98c"
+ * market (strike below spot) encodes downside — only a 2% chance of breaking
+ * *below* $60k — so every threshold market contributes to one side by where its
+ * strike sits relative to spot:
+ *
+ *   gte, strike > spot → break-up   odds = YES        (reach higher)
+ *   gte, strike < spot → break-down odds = 1 − YES    (fall through a floor)
+ *   lte, strike < spot → break-down odds = YES        (dip to)
+ *
+ * skew = (breakUp − breakDown) / (breakUp + breakDown) ∈ [-1, 1] — *normalized*,
+ * so 0.5c-up vs 2c-down reads clearly bearish (−0.6) even though both are tiny.
+ * Unlike a flat mean of "above $X" odds, this doesn't wash deep-ITM against
+ * deep-OTM. Returns null unless both sides have markets (asymmetry undefined
+ * otherwise). ATM strikes (±1% of spot) are excluded as non-directional.
+ */
+export function computeLadderSkew(set: AssetMarketSet): number | null {
+  const spot = set.spot;
+  if (spot == null || spot <= 0) return null;
+
+  let upW = 0;
+  let upSum = 0;
+  let downW = 0;
+  let downSum = 0;
+  for (const m of set.markets) {
+    if (m.marketType !== 'HIT_PRICE' || m.structure.kind !== 'HIT_PRICE') continue;
+    const { strike, comparator } = m.structure;
+    if (Math.abs(strike - spot) / spot < ATM_BAND) continue; // skip ATM
+    const w = Math.max(1, m.volumeUsd);
+    const aboveSpot = strike > spot;
+
+    if (comparator === 'gte') {
+      if (aboveSpot) {
+        upSum += m.probability * w; // P(break up)
+        upW += w;
+      } else {
+        downSum += (1 - m.probability) * w; // P(break down) = 1 − YES
+        downW += w;
+      }
+    } else if (!aboveSpot) {
+      downSum += m.probability * w; // "dip to $K" below spot
+      downW += w;
+    }
+    // lte above spot ("won't fall to a level above spot") is nonsensical → ignored
+  }
+
+  if (upW === 0 || downW === 0) return null; // need both sides for asymmetry
+  const breakUp = upSum / upW;
+  const breakDown = downSum / downW;
+  const total = breakUp + breakDown;
+  if (total < 0.01) return null; // no break odds either way ⇒ no signal
+  return Math.round(clamp((breakUp - breakDown) / total, -1, 1) * 1000) / 1000;
+}
+
 export function computeSentiment(set: AssetMarketSet): SentimentResult {
   const contributing = set.markets
-    .map((m) => ({ m, bull: bullishProbability(m, set.spot) }))
+    .map((m) => ({ m, bull: bullishProbability(m) }))
     .filter((x): x is { m: MarketView; bull: number } => x.bull != null);
 
   if (contributing.length === 0) {
@@ -58,7 +116,28 @@ export function computeSentiment(set: AssetMarketSet): SentimentResult {
   const weights = contributing.map((c) => Math.max(1, c.m.volumeUsd));
   const bullProbs = contributing.map((c) => c.bull);
   const meanBull = weightedMean(bullProbs, weights) ?? 0.5;
-  const bias = (meanBull - 0.5) * 2; // [-1, 1]
+
+  // Static directional bias in [-1, 1]. UP_DOWN markets read directly; the
+  // "above $X" / "dip to $X" ladder contributes via its matched-distance skew
+  // (break-up vs break-down odds at equal distance from spot) — which, unlike a
+  // flat mean of the ladder odds, doesn't wash deep-ITM against deep-OTM. When
+  // both are present we average them; we fall back to the flat mean only when
+  // neither directional read is available (e.g. a one-sided ladder).
+  const updown = contributing.filter((c) => c.m.marketType === 'UP_DOWN');
+  const updownBias =
+    updown.length > 0
+      ? ((weightedMean(
+          updown.map((c) => c.bull),
+          updown.map((c) => Math.max(1, c.m.volumeUsd)),
+        ) ?? 0.5) -
+          0.5) *
+        2
+      : null;
+  const ladderSkew = computeLadderSkew(set);
+  const biasParts = [updownBias, ladderSkew].filter((b): b is number => b != null);
+  const bias = biasParts.length
+    ? biasParts.reduce((a, b) => a + b, 0) / biasParts.length
+    : (meanBull - 0.5) * 2; // fallback: flat mean
 
   // Momentum: volume-weighted slope of each market's bullish-prob series.
   const slopes: number[] = [];
@@ -112,6 +191,110 @@ function labelFor(score: number): SentimentLabel {
   if (score < 0.15) return 'NEUTRAL';
   if (score < 0.5) return 'BULLISH';
   return 'STRONGLY_BULLISH';
+}
+
+// ─── Per-timeframe sentiment ───────────────────────────────────────────────────
+
+export interface SentimentTimeframe {
+  timeframe: Timeframe;
+  label: string; // human ("Daily")
+  score: number | null; // -1..1
+  sentimentLabel: SentimentLabel | null; // STRONGLY_BEARISH … STRONGLY_BULLISH
+  momentum: number | null;
+  conviction: number | null;
+  marketCount: number; // directional markets in the bucket
+}
+
+// A timeframe needs at least this many directional markets to report sentiment
+// (a single market is too noisy to label).
+const MIN_TF_SENTIMENT_MARKETS = 2;
+
+/**
+ * Sentiment per expiry bucket — "how bullish/bearish is the crowd on this asset
+ * now vs later?". Reuses `computeSentiment` over the markets expiring in each
+ * window. Buckets below the minimum market count report nulls (insufficient).
+ */
+export function computeSentimentTimeframes(
+  set: AssetMarketSet,
+  now = Date.now(),
+): SentimentTimeframe[] {
+  return TIMEFRAME_BUCKETS.map((tf) => {
+    const markets = marketsInTimeframe(set.markets, tf, now);
+    const directional = markets.filter((m) => bullishProbability(m) != null);
+    if (directional.length < MIN_TF_SENTIMENT_MARKETS) {
+      return {
+        timeframe: tf.key,
+        label: tf.label,
+        score: null,
+        sentimentLabel: null,
+        momentum: null,
+        conviction: null,
+        marketCount: directional.length,
+      };
+    }
+    const s = computeSentiment({ ...set, markets });
+    return {
+      timeframe: tf.key,
+      label: tf.label,
+      score: s.score,
+      sentimentLabel: s.label,
+      momentum: s.momentum,
+      conviction: s.conviction,
+      marketCount: directional.length,
+    };
+  });
+}
+
+/** A historical sentiment-score reading (epoch ms + score in [-1,1]). */
+export interface SentimentPoint {
+  t: number;
+  score: number;
+}
+
+export interface SentimentWindows {
+  change1h: number | null;
+  change4h: number | null;
+  change24h: number | null;
+  /** 0..1 — how strong & directionally consistent the recent drift is. */
+  trendStrength: number;
+}
+
+/**
+ * Discrete sentiment deltas over fixed lookbacks (the trader-facing view of
+ * "what changed"). For each window we take the score now minus the nearest
+ * reading at-or-before (now − window); a window with no prior data yields null.
+ * Trend strength rewards drift that is both sizable and sign-consistent across
+ * the windows. `history` must be sorted ascending by `t`.
+ */
+export function computeSentimentWindows(
+  scoreNow: number,
+  tNow: number,
+  history: SentimentPoint[],
+): SentimentWindows {
+  const changeOver = (windowMs: number): number | null => {
+    const target = tNow - windowMs;
+    let past: SentimentPoint | null = null;
+    for (const h of history) {
+      if (h.t <= target) past = h; // ascending ⇒ last match is nearest-before
+      else break;
+    }
+    return past ? Math.round((scoreNow - past.score) * 1000) / 1000 : null;
+  };
+
+  const change1h = changeOver(3_600_000);
+  const change4h = changeOver(4 * 3_600_000);
+  const change24h = changeOver(24 * 3_600_000);
+
+  const changes = [change1h, change4h, change24h].filter((c): c is number => c != null);
+  let trendStrength = 0;
+  if (changes.length) {
+    const signSum = changes.reduce((a, c) => a + Math.sign(c), 0);
+    const consistency = Math.abs(signSum) / changes.length; // 1 ⇒ all same sign
+    const avgMag = changes.reduce((a, c) => a + Math.abs(c), 0) / changes.length;
+    trendStrength = clamp(consistency * clamp(avgMag / 0.5, 0, 1), 0, 1);
+  }
+
+  return { change1h, change4h, change24h, trendStrength: Math.round(trendStrength * 1000) / 1000 };
 }
 
 /**

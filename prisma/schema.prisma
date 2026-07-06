@@ -107,6 +107,14 @@ model Market {
   volumeUsd    Float @default(0)
   liquidityUsd Float @default(0)
 
+  // Real per-outcome holder composition (whale/dolphin/shrimp AUM), fetched from
+  // the holders service. Powers smart-money (real capital, not depth proxy) and
+  // the confidence real-capital term. Null until synced / for untracked markets.
+  //   { capturedAt, yesAumUsd, noAumUsd, smartYesAumUsd, smartNoAumUsd,
+  //     retailYesAumUsd, retailNoAumUsd, totalAumUsd, holders }
+  holderData     Json?
+  holderSyncedAt DateTime?
+
   expiresAt DateTime?
   resolvedAt DateTime?
   resolvedOutcome String?
@@ -154,13 +162,31 @@ model AssetAnalytics {
   // Horizon bucket the metrics describe, e.g. "1d", "7d", "30d".
   horizon String
 
-  expectedPrice    Float?
+  medianPrice      Float?  // central estimate (median of implied distribution)
   ciLow            Float?
   ciHigh           Float?
-  expectedMovePct  Float?
+  medianMovePct    Float?  // (median - spot) / spot, %
 
-  volatilityScore  Float? // 0..1 normalized
-  volatilityRegime VolatilityRegime @default(NORMAL)
+  // ── Outcome Uncertainty (formerly structural volatility): distribution shape ──
+  volatilityScore         Float? // 0..1 — outcome-uncertainty score (belief dispersion)
+  volatilityRegime        VolatilityRegime @default(NORMAL)
+  ucDispersion            Float? // 0..1 — coefficient of variation component
+  ucEntropy               Float? // 0..1 — spread of mass across range bars
+  ucDirectionalIndecision Float? // 0..1 — closeness of up/down markets to 50/50
+
+  // ── Volatility-Flow (Pillar 10, V3): repricing-intensity volatility ──
+  volFlowScore        Float?  // 0..100 — PRIMARY volatility metric
+  volFlowRegime       String? // VERY_LOW / LOW / NORMAL / HIGH / EXTREME
+  volProbVelocity     Float?  // weighted logit-velocity |Δlogit(p)|/hour
+  volProbAcceleration Float?  // change in probability velocity
+  volRepricingDensity Float?  // 0..1 normalized magnitude-weighted repricing breadth
+  volDisagreement     Float?  // 0..1 normalized cross-market disagreement
+  volDistributionDrift Float? // 0..1 normalized |ΔE[price]|/spot
+  volCapitalScore     Float?  // 0..1 recent participation behind the move
+  volSignal           String? // EXPANSION / COMPRESSION / STABLE
+  volMomentum1h       Float?
+  volMomentum4h       Float?
+  volMomentum24h      Float?
 
   sentimentScore Float? // -1..1
   sentimentLabel SentimentLabel @default(NEUTRAL)
@@ -168,7 +194,34 @@ model AssetAnalytics {
   acceleration   Float? // d2(prob)/dt2
   conviction     Float? // 0..1 (volume + agreement weighted)
 
+  // Discrete sentiment deltas (trader-facing "what changed") + trend strength.
+  sentimentChange1h  Float?
+  sentimentChange4h  Float?
+  sentimentChange24h Float?
+  trendStrength      Float? // 0..1 drift magnitude × sign-consistency
+
+  // Distribution complexity collapsed to a single 0..100 confidence. Replaces
+  // the public confidence interval; ciLow/ciHigh stay as internal primitives.
+  confidenceScore Float?
+
+  // ── Flow (information-flow intelligence) ──
+  beliefFlow          Float? // net signed Δbelief × ln(volume) across the asset's markets
+  informationVelocity Float? // volume-weighted rate of belief change
+
   breakoutProbability Float? // 0..1
+
+  // ── Phase 2 trading-intelligence metrics ──
+  tailRiskScore      Float?  // 0..100 weighted downside-crash probability
+  convictionScore    Float?  // 0..100 single trader-facing conviction metric
+  convictionLabel    String? // EXTREME_BEARISH..STRONGLY_BULLISH
+  distShiftPct       Float?  // expected-price shift vs ~24h ago, %
+  distShiftVelocity  Float?  // shift % per day
+  distShiftSignal    String? // BULLISH_SHIFT / BEARISH_SHIFT / NEUTRAL
+  smartMoneySentiment Float? // 0..1, deep-market cohort
+  retailSentiment     Float? // 0..1, thin-market cohort
+  smartMoneyGap       Float? // smart − retail, [-1,1]
+  smartMoneyMomentum  Float? // Δ deep-cohort sentiment over ~24h
+  smartMoneyAccumulation Boolean @default(false) // deep money rising & leading retail
 
   // Full computed probability distribution / curve for the asset.
   //   { points: [{ price, probability, cumulative }], method }
@@ -179,6 +232,58 @@ model AssetAnalytics {
 
   @@unique([asset, horizon])
   @@index([asset])
+}
+
+// Historical expected-price points per asset+horizon. Powers the distribution
+// shift engine (today vs ~24h ago) and lets us chart how the crowd's central
+// estimate drifts. AssetAnalytics only holds the latest value (it is upserted),
+// so we append immutable snapshots here.
+model ExpectedPriceSnapshot {
+  id          String   @id @default(cuid())
+  asset       String
+  horizon     String
+  medianPrice Float // central estimate (median) at capture time
+  spot        Float?
+  capturedAt  DateTime @default(now())
+
+  @@index([asset, horizon, capturedAt])
+}
+
+// Asset-global sentiment score over time. Powers the 1h/4h/24h sentiment
+// deltas + trend strength (mirrors ExpectedPriceSnapshot for the shift engine).
+// Short-lived: only ~24h of history is needed, pruned on the analytics cadence.
+model SentimentSnapshot {
+  id         String   @id @default(cuid())
+  asset      String
+  score      Float // -1..1
+  conviction Float // 0..1
+  capturedAt DateTime @default(now())
+
+  @@index([asset, capturedAt])
+}
+
+// Asset-global volatility-flow score over time. Powers the 1h/4h/24h volatility
+// momentum + expansion/compression confirmation. Short-lived like the others.
+model VolatilitySnapshot {
+  id         String   @id @default(cuid())
+  asset      String
+  score      Float // 0..100 flow-volatility score
+  capturedAt DateTime @default(now())
+
+  @@index([asset, capturedAt])
+}
+
+// Asset-global smart-money cohort sentiment over time. Powers smart-money
+// momentum + accumulation detection. Short-lived like SentimentSnapshot.
+model SmartMoneySnapshot {
+  id         String   @id @default(cuid())
+  asset      String
+  smart      Float // deep-cohort sentiment 0..1
+  retail     Float // thin-cohort sentiment 0..1
+  gap        Float // smart − retail
+  capturedAt DateTime @default(now())
+
+  @@index([asset, capturedAt])
 }
 
 // ─── Trading signals ────────────────────────────────────────────────────────
@@ -236,7 +341,10 @@ model Narrative {
 
   aggregateProbability Float  @default(0) // 0..1 volume-weighted
   momentum             Float  @default(0) // change over window
+  velocity             Float  @default(0) // momentum normalized to % per 48h
+  acceleration         Float  @default(0) // change in velocity (2nd derivative)
   conviction           Float  @default(0) // 0..1
+  capitalFlow          Float  @default(0) // signed 24h Δbelief × ln(volume)
   marketCount          Int    @default(0)
 
   // Trailing aggregate probability series for momentum/charts.
@@ -258,6 +366,56 @@ model PriceTick {
   at     DateTime @default(now())
 
   @@index([asset, at])
+}
+
+// ─── Historical intelligence capture (the moat) ──────────────────────────────
+
+// Durable time-series of the full implied distribution per asset+horizon. This
+// is the proprietary record that powers backtesting, surprise baselines and
+// distribution-evolution analytics. Unlike ExpectedPriceSnapshot (a short-lived
+// helper for the 24h shift) this is retained long-term.
+model DistributionSnapshot {
+  id           String   @id @default(cuid())
+  asset        String
+  horizon      String
+  median       Float?
+  spot         Float?
+  // { method, points: [{ price, probability, cumulative }] }
+  distribution Json?
+  capturedAt   DateTime @default(now())
+
+  @@index([asset, horizon, capturedAt])
+}
+
+// Records every signal at fire time + the asset's forward return, so signal
+// quality (hit rate, average return) can be measured empirically over time.
+model SignalOutcome {
+  id         String     @id @default(cuid())
+  signalId   String?
+  type       SignalType
+  asset      String
+  confidence Float
+  strength   Float
+
+  entrySpot  Float // spot price when the signal fired
+  firedAt    DateTime @default(now())
+  // Market regime state at fire time (for regime-conditioned performance).
+  regime     String?
+
+  spot1d     Float?
+  spot7d     Float?
+  return1dPct Float?
+  return7dPct Float?
+  // Directionally correct? (bullish signal → up, bearish → down, etc.)
+  hit1d      Boolean?
+  hit7d      Boolean?
+  evaluated1d Boolean @default(false)
+  evaluated7d Boolean @default(false)
+
+  @@index([type, asset])
+  @@index([evaluated1d])
+  @@index([evaluated7d])
+  @@index([firedAt])
 }
 
 // ─── API keys / auth ──────────────────────────────────────────────────────────

@@ -1,0 +1,28 @@
+// Tiny API client for the Implied backend. Requests go to same-origin `/v1`,
+// which Next rewrites to the backend (see next.config.mjs) — no CORS needed.
+
+export function getKey(): string {
+  if (typeof window === 'undefined') return 'dev-local-key';
+  return localStorage.getItem('imp_key') || 'dev-local-key';
+}
+
+export async function api<T = any>(path: string): Promise<T> {
+  const r = await fetch('/v1' + path, { headers: { 'x-api-key': getKey() } });
+  if (!r.ok) {
+    const e: any = new Error('HTTP ' + r.status);
+    e.status = r.status;
+    throw e;
+  }
+  const j = await r.json();
+  return (j.data !== undefined ? j.data : j) as T;
+}
+
+// Fetch that never throws — returns null on error, so one dead panel can't blank
+// the whole board. Errors are surfaced per-panel by the caller.
+export async function tryApi<T = any>(path: string): Promise<T | null> {
+  try {
+    return await api<T>(path);
+  } catch {
+    return null;
+  }
+}

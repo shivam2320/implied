@@ -20,7 +20,7 @@
     "prisma:push": "prisma db push",
     "prisma:studio": "prisma studio",
     "seed": "tsx prisma/seed.ts",
-    "ingest:mock": "tsx scripts/ingest-once.ts"
+    "ingest:once": "tsx scripts/ingest-once.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

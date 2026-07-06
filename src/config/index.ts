@@ -22,9 +22,29 @@ const EnvSchema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
 
-  INGESTION_SOURCE: z.enum(['mock', 'real']).default('mock'),
   POLYMARKET_GAMMA_URL: z.string().url().default('https://gamma-api.polymarket.com'),
   POLYMARKET_CLOB_URL: z.string().url().default('https://clob.polymarket.com'),
+  // Polymarket "Crypto" tag id — used to fetch only crypto markets from Gamma.
+  POLYMARKET_CRYPTO_TAG_ID: z.coerce.number().int().positive().default(21),
+  // Max crypto markets to pull per cycle (Gamma caps a page at 100; we paginate).
+  POLYMARKET_MARKET_LIMIT: z.coerce.number().int().positive().max(2000).default(300),
+  // Reference spot price feed for the divergence/expected-move engines.
+  SPOT_PRICE_URL: z.string().url().default('https://api.coinbase.com/v2/prices'),
+  // Holder-composition service (whale/dolphin AUM per outcome). Powers /markets/:id/holders
+  // and feeds real capital into smart-money + confidence.
+  HOLDERS_API_URL: z.string().url().default('https://causal-graph.bk.osirislabs.xyz'),
+  // Whether the worker refreshes per-market holder data each ingestion cycle.
+  HOLDERS_SYNC_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  // A market's holder data is refetched once it is older than this (holder
+  // composition drifts slowly, so we don't hit the service every cycle).
+  HOLDERS_TTL_MS: z.coerce.number().int().positive().default(600_000), // 10 min
+  // Max markets refreshed per ingestion cycle (rolling, staleness-ordered).
+  HOLDERS_SYNC_BATCH: z.coerce.number().int().positive().default(40),
+  // Concurrent holder fetches within a sync batch.
+  HOLDERS_SYNC_CONCURRENCY: z.coerce.number().int().positive().max(32).default(6),
   INGESTION_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(30_000),
   ANALYTICS_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),
 
@@ -64,16 +84,23 @@ export const config = {
     bootstrapKeys: parseBootstrapKeys(env.API_KEYS),
   },
   ingestion: {
-    source: env.INGESTION_SOURCE,
     gammaUrl: env.POLYMARKET_GAMMA_URL,
     clobUrl: env.POLYMARKET_CLOB_URL,
+    cryptoTagId: env.POLYMARKET_CRYPTO_TAG_ID,
+    marketLimit: env.POLYMARKET_MARKET_LIMIT,
+    spotPriceUrl: env.SPOT_PRICE_URL,
     pollIntervalMs: env.INGESTION_POLL_INTERVAL_MS,
     analyticsIntervalMs: env.ANALYTICS_INTERVAL_MS,
+  },
+  holders: {
+    apiUrl: env.HOLDERS_API_URL,
+    syncEnabled: env.HOLDERS_SYNC_ENABLED,
+    ttlMs: env.HOLDERS_TTL_MS,
+    syncBatch: env.HOLDERS_SYNC_BATCH,
+    syncConcurrency: env.HOLDERS_SYNC_CONCURRENCY,
   },
   rateLimit: {
     max: env.RATE_LIMIT_MAX,
     window: env.RATE_LIMIT_WINDOW,
   },
 } as const;
-
-export type AppConfig = typeof config;

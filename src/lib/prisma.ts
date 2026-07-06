@@ -14,5 +14,3 @@ export const prisma =
   });
 
 if (!config.isProd) globalForPrisma.prisma = prisma;
-
-export type Db = PrismaClient;

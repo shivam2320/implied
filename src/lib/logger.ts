@@ -15,5 +15,3 @@ export const logger = pino({
         options: { colorize: true, translateTime: 'SYS:HH:MM:ss.l', ignore: 'pid,hostname' },
       },
 });
-
-export type Logger = typeof logger;

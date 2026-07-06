@@ -35,7 +35,14 @@ export function parseMoney(token: string): number | null {
   return value;
 }
 
-const MONEY = '\\$?\\s*([0-9][0-9,]*\\.?[0-9]*\\s*[kmb]?)';
+// Money token: optional $, digits/commas, optional decimal, optional ATTACHED
+// k/m/b suffix. The suffix must NOT be space-separated — otherwise phrases like
+// "$250,000 by December" capture the "b" in "by" and inflate the value ×1e9.
+const MONEY = '\\$?\\s*([0-9][0-9,]*(?:\\.[0-9]+)?[kmb]?)(?![a-z0-9])';
+
+// Like MONEY but the `$` is REQUIRED — used for price-range bounds so bare day
+// numbers ("22-28") and years ("2026") can never be misread as prices.
+const DOLLAR_MONEY = '\\$\\s*([0-9][0-9,]*(?:\\.[0-9]+)?[kmb]?)(?![a-z0-9])';
 
 export interface Classification {
   category: MarketCategory;
@@ -73,25 +80,16 @@ export function classifyMarket(title: string, question?: string | null): Classif
     };
   }
 
-  // ─── Price-structured crypto markets ──────────────────────────────────────
-  // Range: "between X and Y", "X to Y", "X-Y"
-  const rangeMatch =
-    lower.match(new RegExp(`between\\s+${MONEY}\\s+and\\s+${MONEY}`, 'i')) ??
-    lower.match(new RegExp(`${MONEY}\\s*(?:to|-|–|and)\\s*${MONEY}`, 'i'));
-  if (asset && rangeMatch && /\b(price|trade|between|range)\b/.test(lower)) {
-    const lo = parseMoney(rangeMatch[1]!);
-    const hi = parseMoney(rangeMatch[2]!);
-    if (lo != null || hi != null) {
-      return {
-        category: 'CRYPTO_PRICE',
-        marketType: 'PRICE_RANGE',
-        asset,
-        structure: { kind: 'PRICE_RANGE', lower: lo, upper: hi },
-      };
-    }
+  // Non-spot-price crypto markets that nonetheless mention a $ figure. These
+  // must NOT feed the implied-price distribution (their "$" is a market cap, a
+  // holdings balance, an FDV, etc., not a per-coin price). Treat as events.
+  if (/(market\s*cap|mcap|dominance|\bfdv\b|holdings?|\bholds?\b|\bsells?\b|reserve|treasury|\betf\b\s*(flows?|inflows?|aum))/.test(lower)) {
+    return { category: 'CRYPTO_PRICE', marketType: 'EVENT', asset, structure: { kind: 'EVENT', event: 'crypto-metric' } };
   }
 
-  // Up/Down: "up or down", "higher/lower", hourly/daily directional
+  // ─── Price-structured crypto markets ──────────────────────────────────────
+
+  // Up/Down: "up or down", "higher/lower", hourly/daily directional (no strike).
   if (asset && /(up or down|higher or lower|\bup\b|\bdown\b)/.test(lower)) {
     const direction: 'up' | 'down' = /\bdown\b/.test(lower) && !/up or down/.test(lower) ? 'down' : 'up';
     const windowHours = /hour|hourly|next hour/.test(lower)
@@ -107,19 +105,58 @@ export function classifyMarket(title: string, question?: string | null): Classif
     };
   }
 
-  // Hit price: "hits X", "reaches X", "above/below X", "X by <date>"
-  const hitMatch =
-    lower.match(new RegExp(`(?:hit|reach|above|below|over|under|cross)\\w*\\s+${MONEY}`, 'i')) ??
-    lower.match(new RegExp(`${MONEY}\\s+by\\b`, 'i'));
-  if (asset && hitMatch) {
-    const strike = parseMoney(hitMatch[1]!);
-    if (strike != null) {
-      const comparator: 'gte' | 'lte' = /(below|under|less than|<)/.test(lower) ? 'lte' : 'gte';
+  // Hit / threshold markets. Polymarket crypto markets are overwhelmingly of
+  // this shape, in two directions:
+  //   • upside   — "hit/reach/above $X"      ⇒ P(price ≥ strike)  (gte)
+  //   • downside — "dip/fall/drop to $X"      ⇒ P(price ≤ strike)  (lte)
+  // Checked BEFORE range so a date range in the title (e.g. "June 22-28") can't
+  // be mistaken for a price range — the explicit "$X" strike wins.
+  if (asset) {
+    const upside = lower.match(
+      new RegExp(
+        `(?:hit|reach|above|over|exceed|surpass|cross|climb|rise|top|all[- ]time high)\\w*\\s+(?:to\\s+|of\\s+)?${MONEY}`,
+        'i',
+      ),
+    );
+    const downside = lower.match(
+      new RegExp(`(?:dip|fall|drop|sink|crash|decline|below|under)\\w*\\s+(?:to\\s+|of\\s+)?${MONEY}`, 'i'),
+    );
+
+    const downStrike = downside ? parseMoney(downside[1]!) : null;
+    const upStrike = upside ? parseMoney(upside[1]!) : null;
+
+    if (downStrike != null) {
       return {
         category: 'CRYPTO_PRICE',
         marketType: 'HIT_PRICE',
         asset,
-        structure: { kind: 'HIT_PRICE', strike, comparator },
+        structure: { kind: 'HIT_PRICE', strike: downStrike, comparator: 'lte' },
+      };
+    }
+    if (upStrike != null) {
+      return {
+        category: 'CRYPTO_PRICE',
+        marketType: 'HIT_PRICE',
+        asset,
+        structure: { kind: 'HIT_PRICE', strike: upStrike, comparator: 'gte' },
+      };
+    }
+  }
+
+  // Range: "between $X and $Y", "$X to $Y". Bounds MUST be $-denominated so date
+  // ranges ("June 22-28") and years ("2026") are never parsed as prices.
+  const rangeMatch =
+    lower.match(new RegExp(`between\\s+${DOLLAR_MONEY}\\s+and\\s+${DOLLAR_MONEY}`, 'i')) ??
+    lower.match(new RegExp(`${DOLLAR_MONEY}\\s*(?:to|-|–|and)\\s*${DOLLAR_MONEY}`, 'i'));
+  if (asset && rangeMatch && /\b(price|trade|between|range)\b/.test(lower)) {
+    const lo = parseMoney(rangeMatch[1]!);
+    const hi = parseMoney(rangeMatch[2]!);
+    if (lo != null || hi != null) {
+      return {
+        category: 'CRYPTO_PRICE',
+        marketType: 'PRICE_RANGE',
+        asset,
+        structure: { kind: 'PRICE_RANGE', lower: lo, upper: hi },
       };
     }
   }

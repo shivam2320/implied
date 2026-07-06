@@ -37,6 +37,7 @@ export const cacheKey = {
   volatility: () => `cache:volatility:all`,
   narratives: () => `cache:narratives:all`,
   signals: (hash: string) => `cache:signals:${hash}`,
+  holders: (id: string) => `cache:holders:${id}`,
 } as const;
 
 export async function closeRedis(): Promise<void> {

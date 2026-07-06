@@ -55,20 +55,28 @@ export interface PriceDistribution {
 export interface ExpectedPriceResult {
   asset: string;
   horizon: string;
-  expectedPrice: number | null;
+  // Central estimate is the MEDIAN (robust to the fat upside tails common in
+  // crypto prediction markets). The mean is intentionally not surfaced.
+  medianPrice: number | null;
   ciLow: number | null;
   ciHigh: number | null;
-  expectedMovePct: number | null;
+  medianMovePct: number | null;
   distribution: PriceDistribution | null;
   marketCount: number;
 }
 
-export interface VolatilityResult {
+/**
+ * Outcome Uncertainty (formerly "structural volatility"). Measures how dispersed
+ * vs concentrated market beliefs are — the *shape* of the implied distribution.
+ * This is NOT an expected-move forecast and NOT implied volatility.
+ */
+export interface OutcomeUncertaintyResult {
   asset: string;
-  volatilityScore: number; // 0..1
-  regime: VolatilityRegime;
-  expectedMovePct: number | null;
-  dispersion: number; // raw std/iqr of the implied distribution
+  score: number; // 0..1 — higher = beliefs spread across many outcomes
+  regime: VolatilityRegime; // persisted enum (LOW..EXTREME)
+  dispersion: number; // coefficient of variation of the implied distribution
+  entropy: number; // 0..1 — spread of probability mass across range bars
+  directionalIndecision: number; // 0..1 — closeness of up/down markets to 50/50
 }
 
 export interface SentimentResult {
@@ -91,6 +99,9 @@ export const RealtimeEvents = {
   SignalCreated: 'signal.created',
   VolatilityChanged: 'volatility.changed',
   NarrativeShifted: 'narrative.shifted',
+  RegimeChanged: 'regime.changed',
+  SurpriseDetected: 'surprise.detected',
+  DistributionShifted: 'distribution.shifted',
 } as const;
 
 export type RealtimeEventName = (typeof RealtimeEvents)[keyof typeof RealtimeEvents];

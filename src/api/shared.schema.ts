@@ -14,22 +14,3 @@ export const AssetParam = z.object({
     .max(12)
     .transform((s) => s.toUpperCase()),
 });
-
-export const ErrorResponse = z.object({
-  error: z.object({
-    code: z.string(),
-    message: z.string(),
-    details: z.unknown().optional(),
-  }),
-});
-
-export function paginatedMeta(total: number, limit: number, offset: number) {
-  return { total, limit, offset, hasMore: offset + limit < total };
-}
-
-export const PaginationMeta = z.object({
-  total: z.number().int(),
-  limit: z.number().int(),
-  offset: z.number().int(),
-  hasMore: z.boolean(),
-});

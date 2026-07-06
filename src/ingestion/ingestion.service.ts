@@ -6,23 +6,22 @@ import { publishEvent } from '../realtime/eventBus.js';
 import { RealtimeEvents, type NormalizedMarket } from '../types/domain.js';
 import { getMarketSource } from './polymarket.client.js';
 import { normalizeBatch } from './normalizer.js';
-import { generateMockSpotPrices } from './mock/mockData.js';
-import { config } from '../config/index.js';
+import { fetchSpotPrices } from './price.client.js';
+import { syncHoldersBatch } from './holders.sync.js';
 
-// Only snapshot when something materially moved — keeps the time-series dense
-// with signal and sparse with noise.
+// Only snapshot when probability moved materially — keeps the time-series dense
+// with signal and sparse with noise. (Volume is not a snapshot gate: low-volume
+// hourly/weekly ladders barely move on volume.)
 const PROB_EPSILON = 0.002; // 0.2 percentage points
-const VOLUME_EPSILON_PCT = 0.01; // 1% volume change
 
 export interface IngestionStats {
   fetched: number;
   upserted: number;
   snapshotsWritten: number;
+  expiredClosed: number;
   changedMarkets: string[];
   durationMs: number;
 }
-
-let mockTick = 0;
 
 /**
  * One ingestion cycle: fetch → normalize → upsert markets → conditionally write
@@ -57,10 +56,33 @@ export async function runIngestionCycle(): Promise<IngestionStats> {
           probability: r.probability,
         });
       }
+      if (r.marketId && Math.abs(r.surpriseDelta) >= SURPRISE_THRESHOLD) {
+        await publishEvent(RealtimeEvents.SurpriseDetected, {
+          id: r.marketId,
+          asset: r.asset,
+          probability: r.probability,
+          delta: Math.round(r.surpriseDelta * 1000) / 1000,
+        });
+      }
     }
   }
 
-  await recordSpotPrices();
+  const assets = [...new Set(normalized.map((m) => m.asset).filter((a): a is string => !!a))];
+  await recordSpotPrices(assets);
+
+  // Lifecycle: expired markets that have dropped out of the upstream feed are
+  // never seen again, so their status stays OPEN forever and they pollute every
+  // analytic that runs over the live (OPEN) set. Close anything past its expiry.
+  const expired = await expireStaleMarkets();
+
+  // Refresh a rolling batch of per-market holder data (real whale/retail AUM)
+  // that feeds smart-money + confidence. Isolated so a holders-service hiccup
+  // never fails an ingestion cycle.
+  try {
+    await syncHoldersBatch();
+  } catch (err) {
+    logger.warn({ err: (err as Error).message }, 'holder sync batch failed');
+  }
 
   if (changedMarkets.length > 0) {
     // Hot lists are now stale.
@@ -71,11 +93,25 @@ export async function runIngestionCycle(): Promise<IngestionStats> {
     fetched: raw.length,
     upserted,
     snapshotsWritten,
+    expiredClosed: expired,
     changedMarkets,
     durationMs: Date.now() - startedAt,
   };
   logger.info(stats, 'ingestion cycle complete');
   return stats;
+}
+
+/**
+ * Mark OPEN markets whose expiry has passed as CLOSED. Analytics run over the
+ * OPEN set, so leaving expired markets OPEN pollutes sentiment/positioning/etc.
+ * with stale, frozen probabilities. Returns how many were closed.
+ */
+async function expireStaleMarkets(): Promise<number> {
+  const res = await prisma.market.updateMany({
+    where: { status: 'OPEN', expiresAt: { lt: new Date() } },
+    data: { status: 'CLOSED' },
+  });
+  return res.count;
 }
 
 interface UpsertResult {
@@ -86,7 +122,11 @@ interface UpsertResult {
   externalId: string;
   asset: string | null;
   probability: number | null;
+  surpriseDelta: number; // signed probability change this cycle
 }
+
+// A single-cycle probability jump this large is "new information entering".
+const SURPRISE_THRESHOLD = 0.08;
 
 async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
   const existing = await prisma.market.findUnique({
@@ -137,13 +177,9 @@ async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
     m.rawProbability != null &&
     (existing?.rawProbability == null ||
       Math.abs(m.rawProbability - existing.rawProbability) >= PROB_EPSILON);
-  const volMoved =
-    existing == null ||
-    (existing.volumeUsd > 0 &&
-      Math.abs(m.volumeUsd - existing.volumeUsd) / existing.volumeUsd >= VOLUME_EPSILON_PCT);
 
   let snapshotWritten = false;
-  if (m.rawProbability != null && (probMoved || volMoved || existing == null)) {
+  if (m.rawProbability != null && (probMoved || existing == null)) {
     await prisma.marketSnapshot.create({
       data: {
         marketId: market.id,
@@ -157,6 +193,11 @@ async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
     snapshotWritten = true;
   }
 
+  const surpriseDelta =
+    m.rawProbability != null && existing?.rawProbability != null
+      ? m.rawProbability - existing.rawProbability
+      : 0;
+
   return {
     upserted: existing == null,
     snapshotWritten,
@@ -165,19 +206,23 @@ async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
     externalId: m.externalId,
     asset: m.asset,
     probability: m.rawProbability,
+    surpriseDelta,
   };
 }
 
 /**
- * Record reference spot prices used by the divergence engine. With the mock
- * source these are synthetic and deliberately lag the prediction markets; with
- * a real source you would wire an exchange/index feed here.
+ * Record reference spot prices used by the divergence + expected-move engines —
+ * live Coinbase spot for the assets seen this cycle.
  */
-async function recordSpotPrices(): Promise<void> {
-  if (config.ingestion.source !== 'mock') return; // real spot feed wired elsewhere
-  mockTick += 1;
-  const ticks = generateMockSpotPrices(mockTick);
+async function recordSpotPrices(assets: string[]): Promise<void> {
+  if (assets.length === 0) return;
+  const prices = await fetchSpotPrices(assets);
+  if (prices.length === 0) {
+    logger.warn('no spot prices fetched this cycle');
+    return;
+  }
   await prisma.priceTick.createMany({
-    data: ticks.map((t) => ({ asset: t.asset, price: t.price, source: 'mock-reference' })),
+    data: prices.map((p) => ({ asset: p.asset, price: p.price, source: 'coinbase' })),
   });
+  logger.info({ assets: prices.map((p) => p.asset) }, 'recorded live spot prices');
 }

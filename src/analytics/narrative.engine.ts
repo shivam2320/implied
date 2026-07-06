@@ -74,8 +74,11 @@ export interface NarrativeResult {
   key: string;
   label: string;
   aggregateProbability: number;
-  momentum: number;
+  momentum: number; // prob/hour
+  velocity: number; // % points change over a 48h window
+  acceleration: number; // % points change in velocity
   conviction: number;
+  capitalFlow: number; // signed 24h Δbelief × ln(volume) — capital behind the narrative move
   marketCount: number;
   affectedAssets: string[];
 }
@@ -119,7 +122,11 @@ export async function runNarratives(): Promise<NarrativeResult[]> {
 
     // Momentum: build a volume-weighted aggregate probability series across the
     // window by bucketing each member's snapshots, then regress.
-    const momentum = aggregateMomentum(members);
+    const { momentum, acceleration } = aggregateMomentum(members);
+    // Trader-facing framing: % points moved over a 48h window, and the change in
+    // that rate. (momentum is prob/hour ⇒ ×48×100 = pct points per 48h.)
+    const velocity = round3(momentum * 48 * 100);
+    const accelerationPct = round3(acceleration * 48 * 100);
 
     // Conviction: volume scale × cross-market agreement.
     const meanProb = aggregateProbability;
@@ -132,12 +139,18 @@ export async function runNarratives(): Promise<NarrativeResult[]> {
       1,
     );
 
+    // Capital flow: 24h belief change with the narrative's capital behind it.
+    const capitalFlow = round3(momentum * 24 * Math.log(totalVol + 1));
+
     const result: NarrativeResult = {
       key: def.key,
       label: def.label,
       aggregateProbability: round3(aggregateProbability),
       momentum: round4(momentum),
+      velocity,
+      acceleration: accelerationPct,
       conviction: round3(conviction),
+      capitalFlow,
       marketCount: members.length,
       affectedAssets: def.affectedAssets,
     };
@@ -158,14 +171,20 @@ export async function runNarratives(): Promise<NarrativeResult[]> {
         affectedAssets: def.affectedAssets,
         aggregateProbability: result.aggregateProbability,
         momentum: result.momentum,
+        velocity: result.velocity,
+        acceleration: result.acceleration,
         conviction: result.conviction,
+        capitalFlow: result.capitalFlow,
         marketCount: result.marketCount,
         history,
       },
       update: {
         aggregateProbability: result.aggregateProbability,
         momentum: result.momentum,
+        velocity: result.velocity,
+        acceleration: result.acceleration,
         conviction: result.conviction,
+        capitalFlow: result.capitalFlow,
         marketCount: result.marketCount,
         affectedAssets: def.affectedAssets,
         history,
@@ -190,15 +209,20 @@ export async function runNarratives(): Promise<NarrativeResult[]> {
 
 function aggregateMomentum(
   members: Array<{ snapshots: Array<{ probability: number; capturedAt: Date; volumeUsd: number }> }>,
-): number {
-  // Combine all member snapshots into (time → weighted prob) and regress slope.
+): { momentum: number; acceleration: number } {
+  // Combine all member snapshots into (time → prob) and regress slope.
   const points: Array<{ t: number; p: number }> = [];
   for (const m of members) {
     for (const s of m.snapshots) points.push({ t: s.capturedAt.getTime(), p: s.probability });
   }
-  if (points.length < 3) return 0;
+  if (points.length < 3) return { momentum: 0, acceleration: 0 };
   points.sort((a, b) => a.t - b.t);
-  return ratePerHour(points);
+
+  const momentum = ratePerHour(points);
+  // Acceleration: slope of the recent half minus slope of the older half.
+  const mid = Math.floor(points.length / 2);
+  const acceleration = ratePerHour(points.slice(mid)) - ratePerHour(points.slice(0, mid + 1));
+  return { momentum, acceleration };
 }
 
 function appendHistory(prev: unknown, value: number): { points: Array<{ p: number }> } {

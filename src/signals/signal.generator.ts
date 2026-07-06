@@ -6,6 +6,7 @@ import { publishEvent } from '../realtime/eventBus.js';
 import { RealtimeEvents } from '../types/domain.js';
 import type { AssetAnalyticsBundle } from '../analytics/analytics.service.js';
 import type { NarrativeResult } from '../analytics/narrative.engine.js';
+import { computeRegime } from '../analytics/regime.engine.js';
 
 /**
  * Signal Generator
@@ -53,18 +54,51 @@ export async function generateSignals(
   const now = Date.now();
   const drafts: SignalDraft[] = [];
 
-  // ── Divergence + volatility-mismatch signals ──────────────────────────────
+  // Market regime at fire time — stamped on each outcome for regime-conditioned
+  // performance analysis later.
+  const regimeState = computeRegime({
+    assetSentiments: bundles.map((b) => ({ asset: b.asset, score: b.sentiment.score })),
+    narratives: narratives.map((n) => ({ key: n.key, aggregateProbability: n.aggregateProbability })),
+  }).state;
+
+  // ── Divergence signals ─────────────────────────────────────────────────────
   for (const b of bundles) {
+    const vol = b.flowVolatility;
+    const volExpanding = vol.signal === 'EXPANSION';
     for (const d of b.divergences) {
       if (d.confidence < MIN_DIVERGENCE_CONFIDENCE) continue;
+      // Volatility-Flow integration: a divergence riding a volatility expansion
+      // is higher-conviction — traders are actively repricing in its direction.
+      const boost = volExpanding ? 0.1 : 0;
       drafts.push({
         type: d.type,
         asset: d.asset,
         assets: [d.asset],
-        confidence: d.confidence,
-        strength: d.strength,
-        reason: d.reason,
-        evidence: d.evidence,
+        confidence: round3(Math.min(1, d.confidence + boost)),
+        strength: round3(Math.min(1, d.strength + boost)),
+        reason: volExpanding ? `${d.reason} — amid a volatility expansion (score ${vol.score})` : d.reason,
+        evidence: { ...d.evidence, volExpansion: volExpanding ? 1 : 0, volScore: vol.score },
+      });
+    }
+
+    // ── Volatility expansion / compression (Pillar 10 — repricing-native) ──
+    if (vol.signal !== 'STABLE' && vol.nearSpotMarketCount > 0) {
+      const expanding = vol.signal === 'EXPANSION';
+      drafts.push({
+        type: expanding ? 'VOLATILITY_EXPANSION' : 'VOLATILITY_COMPRESSION',
+        asset: b.asset,
+        assets: [b.asset],
+        confidence: round3(Math.min(1, Math.max(0, vol.score / 100))),
+        strength: round3(Math.min(1, Math.max(0, vol.score / 100))),
+        reason: expanding
+          ? `${b.asset} traders are rapidly repricing near-spot outcomes — volatility expanding (score ${vol.score}, velocity ${vol.probabilityVelocity})`
+          : `${b.asset} repricing is cooling — volatility compressing (score ${vol.score})`,
+        evidence: {
+          volScore: vol.score,
+          regime: vol.regime,
+          probabilityVelocity: vol.probabilityVelocity,
+          repricingDensity: vol.repricingDensity,
+        },
       });
     }
 
@@ -151,6 +185,29 @@ export async function generateSignals(
       refreshed += 1;
     } else {
       created += 1;
+      // Open a performance-tracking outcome at the signal's entry spot price, so
+      // its forward return (hit rate / avg return) can be measured later.
+      const outcomeAsset = signal.asset ?? draft.assets[0] ?? null;
+      if (outcomeAsset) {
+        const tick = await prisma.priceTick.findFirst({
+          where: { asset: outcomeAsset },
+          orderBy: { at: 'desc' },
+          select: { price: true },
+        });
+        if (tick) {
+          await prisma.signalOutcome.create({
+            data: {
+              signalId: signal.id,
+              type: signal.type,
+              asset: outcomeAsset,
+              confidence: signal.confidence,
+              strength: draft.strength,
+              entrySpot: tick.price,
+              regime: regimeState,
+            },
+          });
+        }
+      }
       await publishEvent(RealtimeEvents.SignalCreated, {
         id: signal.id,
         signal: signal.type,

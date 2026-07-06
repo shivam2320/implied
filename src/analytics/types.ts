@@ -7,6 +7,24 @@ export interface SeriesPoint {
   p: number;
 }
 
+/**
+ * Real per-outcome holder capital for a market, distilled from the holders
+ * service. "smart" = whale + dolphin + insider AUM (large, informed capital);
+ * "retail" = shrimp AUM. Amounts are USD on each binary outcome (yes/no).
+ * Only populated for binary yes/no markets that the holders service tracks.
+ */
+export interface MarketHolderData {
+  capturedAt: number; // epoch ms
+  yesAumUsd: number;
+  noAumUsd: number;
+  smartYesAumUsd: number;
+  smartNoAumUsd: number;
+  retailYesAumUsd: number;
+  retailNoAumUsd: number;
+  totalAumUsd: number;
+  holders: number;
+}
+
 /** Lightweight market projection the engines operate on (no DB types leak in). */
 export interface MarketView {
   id: string;
@@ -15,7 +33,10 @@ export interface MarketView {
   structure: MarketStructure;
   probability: number; // current YES probability 0..1
   volumeUsd: number;
+  liquidityUsd: number;
+  expiresAt: number | null; // epoch ms; drives horizon bucketing
   series: SeriesPoint[]; // chronological recent snapshots
+  holders?: MarketHolderData | null; // real per-outcome capital, when synced
 }
 
 /** Everything the engines need to analyze a single asset, assembled by the service. */

@@ -47,34 +47,6 @@ export function normalizedEntropy(probs: number[]): number {
 }
 
 /**
- * Weighted percentile from a discrete distribution of (value, weight) nodes.
- * Sorts by value and linearly interpolates the CDF.
- */
-export function weightedPercentile(
-  nodes: Array<{ value: number; weight: number }>,
-  q: number,
-): number | null {
-  if (nodes.length === 0) return null;
-  const sorted = [...nodes].sort((a, b) => a.value - b.value);
-  const total = sum(sorted.map((n) => n.weight));
-  if (total <= 0) return null;
-  const target = clamp(q, 0, 1) * total;
-  let cum = 0;
-  for (let i = 0; i < sorted.length; i++) {
-    const prev = cum;
-    cum += sorted[i]!.weight;
-    if (cum >= target) {
-      if (i === 0) return sorted[0]!.value;
-      // interpolate between previous node value and this one
-      const span = cum - prev;
-      const frac = span > 0 ? (target - prev) / span : 0;
-      return sorted[i - 1]!.value + frac * (sorted[i]!.value - sorted[i - 1]!.value);
-    }
-  }
-  return sorted[sorted.length - 1]!.value;
-}
-
-/**
  * Ordinary least-squares slope of y over x. Used to estimate momentum (rate of
  * change of probability over time). Returns 0 for degenerate input.
  */
@@ -95,6 +67,31 @@ export function linregSlope(xs: number[], ys: number[]): number {
 /** Logistic squashing into [-1, 1] for bounded scoring. */
 export function tanhScale(x: number, k = 1): number {
   return Math.tanh(k * x);
+}
+
+/** Pearson correlation coefficient of two equal-length series, in [-1, 1]. */
+export function pearson(xs: number[], ys: number[]): number {
+  const n = Math.min(xs.length, ys.length);
+  if (n < 2) return 0;
+  const mx = mean(xs.slice(0, n));
+  const my = mean(ys.slice(0, n));
+  let cov = 0;
+  let vx = 0;
+  let vy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i]! - mx;
+    const dy = ys[i]! - my;
+    cov += dx * dy;
+    vx += dx * dx;
+    vy += dy * dy;
+  }
+  if (vx === 0 || vy === 0) return 0;
+  return clamp(cov / Math.sqrt(vx * vy), -1, 1);
+}
+
+/** Logistic sigmoid into (0, 1). Used for trader-facing 0..100 scores. */
+export function sigmoid(x: number): number {
+  return 1 / (1 + Math.exp(-x));
 }
 
 /**

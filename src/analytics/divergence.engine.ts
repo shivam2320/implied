@@ -1,6 +1,6 @@
 import type { SignalType } from '@prisma/client';
 import type { AssetMarketSet } from './types.js';
-import type { SentimentResult, VolatilityResult } from '../types/domain.js';
+import type { SentimentResult } from '../types/domain.js';
 import { clamp } from './math.js';
 
 /**
@@ -46,10 +46,9 @@ function spotStats(set: AssetMarketSet): { ret: number | null; realizedVol: numb
 export function detectDivergences(
   set: AssetMarketSet,
   sentiment: SentimentResult,
-  volatility: VolatilityResult,
 ): DivergenceFinding[] {
   const findings: DivergenceFinding[] = [];
-  const { ret, realizedVol } = spotStats(set);
+  const { ret } = spotStats(set);
 
   // ── Directional divergence: prediction markets lead, spot lags ──────────
   if (ret != null && sentiment.conviction > 0.2) {
@@ -93,28 +92,10 @@ export function detectDivergences(
     }
   }
 
-  // ── Volatility mismatch: implied dispersion vs realized spot vol ─────────
-  // Map realized log-return vol to a comparable 0..1 scale (heuristic).
-  const realizedScore = clamp(realizedVol / 0.04, 0, 1);
-  const impliedScore = volatility.volatilityScore;
-  const volGap = impliedScore - realizedScore;
-  if (Math.abs(volGap) >= 0.35) {
-    findings.push({
-      type: volGap > 0 ? 'VOLATILITY_EXPANSION' : 'VOLATILITY_COMPRESSION',
-      asset: set.asset,
-      confidence: round3(clamp(Math.abs(volGap), 0, 1)),
-      strength: round3(clamp(Math.abs(volGap), 0, 1)),
-      reason:
-        volGap > 0
-          ? `Prediction markets imply ${volatility.regime} volatility for ${set.asset} while realized spot volatility is muted — volatility appears underpriced`
-          : `Realized ${set.asset} spot volatility exceeds the muted expectations priced by prediction markets — volatility appears overpriced`,
-      evidence: {
-        impliedVolScore: impliedScore,
-        realizedVolScore: round3(realizedScore),
-        regime: volatility.regime,
-      },
-    });
-  }
+  // NOTE: volatility expansion/compression signals are no longer derived here.
+  // They come from the repricing-native Volatility-Flow engine (Pillar 10),
+  // emitted by the signal generator — volatility is treated as a byproduct of
+  // information flow, not an implied-vs-realized statistical construct.
 
   return findings;
 }

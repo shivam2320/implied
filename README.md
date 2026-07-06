@@ -34,7 +34,7 @@ quant tooling for prediction-market data.
 ```
                          ┌──────────────────────────────────────────────┐
                          │                Polymarket                     │
-                         │        (Gamma REST  ·  mock generator)        │
+                         │              (Gamma REST API)                 │
                          └───────────────────────┬──────────────────────┘
                                                  │  poll (cron via BullMQ)
                          ┌───────────────────────▼──────────────────────┐
@@ -97,11 +97,10 @@ implied/
 │   ├── lib/                     # prisma, redis, cache, logger, errors, crypto
 │   ├── types/domain.ts          # shared domain contracts
 │   ├── ingestion/               # MARKET INGESTION LAYER
-│   │   ├── polymarket.client.ts # real (Gamma) + mock source
+│   │   ├── polymarket.client.ts # Polymarket Gamma source (crypto tag, paginated)
 │   │   ├── normalizer.ts        # raw → NormalizedMarket
 │   │   ├── categorizer.ts       # title → {category, type, asset, structure}
-│   │   ├── ingestion.service.ts # upsert + change-gated snapshots + events
-│   │   └── mock/mockData.ts     # deterministic synthetic markets + spot
+│   │   └── ingestion.service.ts # upsert + change-gated snapshots + events
 │   ├── analytics/               # ANALYTICS ENGINE (pure, testable)
 │   │   ├── math.ts              # weighted stats, percentiles, robust rates
 │   │   ├── expectedPrice.engine.ts
@@ -159,7 +158,7 @@ pnpm dev:worker
 No worker? Run the whole pipeline once on demand:
 
 ```bash
-pnpm ingest:mock 8           # 8 ingestion cycles, then analytics + signals
+pnpm ingest:once 8           # 8 ingestion cycles, then analytics + signals
 ```
 
 ### 4. Explore
@@ -356,15 +355,14 @@ All env is validated at boot (see [`src/config`](src/config/index.ts)).
 | `PORT`                       | `4000`                   | API port                               |
 | `DATABASE_URL`               | —                        | PostgreSQL connection string           |
 | `REDIS_URL`                  | `redis://localhost:6379` | cache + pub/sub + BullMQ               |
-| `INGESTION_SOURCE`           | `mock`                   | `mock` (no network) or `real` (Gamma)  |
 | `INGESTION_POLL_INTERVAL_MS` | `30000`                  | market poll cadence                    |
 | `ANALYTICS_INTERVAL_MS`      | `60000`                  | analytics/signals cadence              |
 | `API_KEYS`                   | `dev-local-key:…`        | bootstrap keys `key:tier,…`            |
 | `AUTH_DISABLED`              | `false`                  | bypass auth for local hacking          |
 | `RATE_LIMIT_MAX`             | `300`                    | requests per window                    |
 
-Set `INGESTION_SOURCE=real` to hit the live Polymarket Gamma API instead of the
-deterministic mock generator.
+Ingestion always pulls from the live Polymarket Gamma API (crypto markets only,
+paginated by volume + near-dated/imminent passes).
 
 ---
 
@@ -378,6 +376,6 @@ deterministic mock generator.
   (short TTL) and invalidated on ingestion/analytics writes.
 - **Time-series** — snapshots are indexed by `(marketId, capturedAt)`; partition
   or roll up to a TSDB (Timescale) as volume grows.
-- **Upstream** — swap the mock source for additional venues by implementing the
-  `MarketSource` interface; the normalizer/categorizer are source-agnostic.
+- **Upstream** — add more venues by implementing the `MarketSource` interface
+  alongside the Polymarket source; the normalizer/categorizer are source-agnostic.
 ```

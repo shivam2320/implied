@@ -1,7 +1,6 @@
 import { config } from '../config/index.js';
 import { logger } from '../lib/logger.js';
 import { UpstreamError } from '../lib/errors.js';
-import { generateMockRawMarkets } from './mock/mockData.js';
 
 /**
  * Raw market shape from Polymarket's Gamma API (subset we consume). Field names
@@ -34,17 +33,85 @@ export interface MarketSource {
   fetchMarkets(limit?: number): Promise<RawPolymarketMarket[]>;
 }
 
-/** Live source backed by the Polymarket Gamma REST API. */
+/** Live source backed by the Polymarket Gamma REST API (crypto markets only). */
 class PolymarketGammaSource implements MarketSource {
   readonly name = 'polymarket';
+  // Gamma caps a single page at 100 markets, so we paginate by offset.
+  private static readonly PAGE = 100;
 
-  async fetchMarkets(limit = 500): Promise<RawPolymarketMarket[]> {
+  // Markets ending within this window are the daily/weekly/monthly price ladders
+  // that drive intraday/swing analytics. They're lower-volume than headline
+  // long-dated markets, so a pure top-by-volume fetch crowds them out — we pull
+  // them explicitly via an end-date-scoped pass.
+  private static readonly NEAR_DATED_DAYS = 40;
+  // Imminent (hourly) price ladders carry ~zero volume, so volume ranking never
+  // reaches them. We grab them by soonest-expiry over a short look-ahead instead.
+  private static readonly IMMINENT_HOURS = 4;
+
+  async fetchMarkets(limit = config.ingestion.marketLimit): Promise<RawPolymarketMarket[]> {
+    const target = Math.min(limit, config.ingestion.marketLimit);
+    const byId = new Map<string, RawPolymarketMarket>();
+    const now = new Date();
+
+    // 1) Top markets by volume (high-signal: narratives + active long-dated).
+    await this.collect(byId, target, {});
+
+    // 2) Near-dated markets by volume (guarantees today's/this-week's/this-month's
+    //    price ladders are ingested even though they're lower volume).
+    const nearMax = new Date(now.getTime() + PolymarketGammaSource.NEAR_DATED_DAYS * 86_400_000);
+    await this.collect(byId, Math.min(target, 200), {
+      end_date_min: now.toISOString(),
+      end_date_max: nearMax.toISOString(),
+    });
+
+    // 3) Imminent markets by SOONEST expiry — captures the near-zero-volume
+    //    hourly "above $X … 9AM ET" ladders that volume ranking misses. Ordered
+    //    by endDate (not volume) and bounded to the next few hours; the 5-minute
+    //    up/down noise that shares the window is typed UP_DOWN and ignored by the
+    //    price engines.
+    const soon = new Date(now.getTime() + PolymarketGammaSource.IMMINENT_HOURS * 3_600_000);
+    await this.collect(byId, 250, {
+      end_date_min: now.toISOString(),
+      end_date_max: soon.toISOString(),
+      order: 'endDate',
+      ascending: 'true',
+    });
+
+    const all = [...byId.values()];
+    logger.info({ count: all.length }, 'fetched live polymarket crypto markets');
+    return all;
+  }
+
+  /** Paginate one query (with optional extra params) into `into`, de-duped by id. */
+  private async collect(
+    into: Map<string, RawPolymarketMarket>,
+    target: number,
+    extra: Record<string, string>,
+  ): Promise<void> {
+    for (let offset = 0; offset < target; offset += PolymarketGammaSource.PAGE) {
+      const page = await this.fetchPage(Math.min(PolymarketGammaSource.PAGE, target - offset), offset, extra);
+      for (const m of page) {
+        const id = m.id ?? m.conditionId;
+        if (id) into.set(String(id), m);
+      }
+      if (page.length < PolymarketGammaSource.PAGE) break; // last page
+    }
+  }
+
+  private async fetchPage(
+    limit: number,
+    offset: number,
+    extra: Record<string, string> = {},
+  ): Promise<RawPolymarketMarket[]> {
     const url = new URL('/markets', config.ingestion.gammaUrl);
     url.searchParams.set('closed', 'false');
     url.searchParams.set('active', 'true');
+    url.searchParams.set('tag_id', String(config.ingestion.cryptoTagId));
     url.searchParams.set('limit', String(limit));
-    url.searchParams.set('order', 'volume');
+    url.searchParams.set('offset', String(offset));
+    url.searchParams.set('order', 'volumeNum');
     url.searchParams.set('ascending', 'false');
+    for (const [k, v] of Object.entries(extra)) url.searchParams.set(k, v);
 
     try {
       const res = await fetch(url, {
@@ -55,9 +122,7 @@ class PolymarketGammaSource implements MarketSource {
         throw new UpstreamError(`Polymarket Gamma responded ${res.status}`, { url: url.toString() });
       }
       const body = (await res.json()) as RawPolymarketMarket[] | { data: RawPolymarketMarket[] };
-      const markets = Array.isArray(body) ? body : (body.data ?? []);
-      logger.info({ count: markets.length }, 'fetched live polymarket markets');
-      return markets;
+      return Array.isArray(body) ? body : (body.data ?? []);
     } catch (err) {
       if (err instanceof UpstreamError) throw err;
       throw new UpstreamError('Failed to reach Polymarket Gamma API', {
@@ -67,24 +132,11 @@ class PolymarketGammaSource implements MarketSource {
   }
 }
 
-/** Deterministic synthetic source — zero network, ideal for dev/CI/demos. */
-class MockSource implements MarketSource {
-  readonly name = 'polymarket';
-  private tick = 0;
-
-  async fetchMarkets(): Promise<RawPolymarketMarket[]> {
-    // Advance an internal clock so each poll yields drifted probabilities,
-    // exercising momentum/volatility/divergence math end-to-end.
-    this.tick += 1;
-    return generateMockRawMarkets(this.tick);
-  }
-}
-
 let source: MarketSource | null = null;
 
 export function getMarketSource(): MarketSource {
   if (source) return source;
-  source = config.ingestion.source === 'real' ? new PolymarketGammaSource() : new MockSource();
-  logger.info({ source: config.ingestion.source }, 'market source initialized');
+  source = new PolymarketGammaSource();
+  logger.info({ source: source.name }, 'market source initialized');
   return source;
 }

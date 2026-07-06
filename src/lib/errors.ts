@@ -22,21 +22,15 @@ export class NotFoundError extends AppError {
   }
 }
 
-export class ValidationError extends AppError {
-  constructor(message: string, details?: unknown) {
-    super(400, 'VALIDATION_ERROR', message, details);
-  }
-}
-
 export class UnauthorizedError extends AppError {
   constructor(message = 'Missing or invalid API key') {
     super(401, 'UNAUTHORIZED', message);
   }
 }
 
-export class RateLimitError extends AppError {
-  constructor(message = 'Rate limit exceeded') {
-    super(429, 'RATE_LIMITED', message);
+export class ForbiddenError extends AppError {
+  constructor(message = 'Your plan does not include this endpoint', details?: unknown) {
+    super(403, 'FORBIDDEN_TIER', message, details);
   }
 }
 

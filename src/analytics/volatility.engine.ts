@@ -1,15 +1,16 @@
 import type { VolatilityRegime } from '@prisma/client';
 import type { AssetMarketSet, MarketView } from './types.js';
-import type { VolatilityResult } from '../types/domain.js';
+import type { OutcomeUncertaintyResult } from '../types/domain.js';
 import { impliedDispersion } from './expectedPrice.engine.js';
 import { clamp, normalizedEntropy } from './math.js';
 
 /**
- * Volatility Engine
- * ─────────────────
- * Estimates an implied-volatility-like score from the *shape* of the prediction
- * market distribution rather than from option prices. Three orthogonal signals
- * are blended:
+ * Outcome Uncertainty Engine (formerly the structural Volatility engine)
+ * ──────────────────────────────────────────────────────────────────────
+ * Measures how dispersed vs concentrated market beliefs are — the *shape* of the
+ * implied distribution. This is repositioned as "outcome uncertainty", NOT a
+ * volatility/expected-move metric (active repricing lives in the Volatility-Flow
+ * engine). Three orthogonal signals are blended:
  *
  *   1. Dispersion (CV) — coefficient of variation of the implied price
  *      distribution. Wider distribution ⇒ more uncertainty.
@@ -46,7 +47,7 @@ function directionalIndecision(markets: MarketView[]): number {
   return clamp(1 - avgDistanceFromHalf / 0.5, 0, 1);
 }
 
-export function computeVolatility(set: AssetMarketSet): VolatilityResult {
+export function computeOutcomeUncertainty(set: AssetMarketSet): OutcomeUncertaintyResult {
   const { std, mean } = impliedDispersion(set);
   const cv = mean && mean > 0 ? std / mean : 0;
 
@@ -55,21 +56,19 @@ export function computeVolatility(set: AssetMarketSet): VolatilityResult {
   const entropyComponent = normalizedEntropy(rangeProbabilities(set.markets));
   const indecisionComponent = directionalIndecision(set.markets);
 
-  // Weighted blend — dispersion is the primary driver.
-  const volatilityScore = clamp(
+  // Weighted blend — dispersion is the primary driver. (Formula unchanged.)
+  const score = clamp(
     0.55 * cvComponent + 0.25 * entropyComponent + 0.2 * indecisionComponent,
     0,
     1,
   );
 
-  // Expected move %: CV is already a fractional dispersion of price.
-  const expectedMovePct = mean && mean > 0 ? Math.round(cv * 1000) / 10 : null;
-
   return {
     asset: set.asset,
-    volatilityScore: Math.round(volatilityScore * 1000) / 1000,
-    regime: regimeFor(volatilityScore),
-    expectedMovePct,
-    dispersion: Math.round(std * 100) / 100,
+    score: Math.round(score * 1000) / 1000,
+    regime: regimeFor(score),
+    dispersion: Math.round(cvComponent * 1000) / 1000,
+    entropy: Math.round(entropyComponent * 1000) / 1000,
+    directionalIndecision: Math.round(indecisionComponent * 1000) / 1000,
   };
 }

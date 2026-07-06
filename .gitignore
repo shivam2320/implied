@@ -6,3 +6,6 @@ dist/
 .DS_Store
 coverage/
 .prisma/
+*.test.*
+*.md
+.claude
