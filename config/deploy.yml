@@ -61,14 +61,14 @@ env:
 
 accessories:
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     host: 35.200.174.138
     cmd: redis-server --appendonly yes
     directories:
       - data:/data
 
   prometheus:
-    image: prom/prometheus:v3.1.0
+    image: prom/prometheus:v3.13.0
     host: 35.200.174.138
     port: "127.0.0.1:9090:9090"
     cmd: --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=15d --web.enable-lifecycle
@@ -78,29 +78,28 @@ accessories:
       - monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    directories:
-      - prometheus-data:/prometheus
+      - implied-prometheus-data:/prometheus
 
   loki:
-    image: grafana/loki:3.3.2
+    image: grafana/loki:3.7.3
     host: 35.200.174.138
     cmd: -config.file=/etc/loki/loki-config.yml
     files:
       - monitoring/loki/loki-config.yml:/etc/loki/loki-config.yml
-    directories:
-      - loki-data:/loki
+    volumes:
+      - implied-loki-data:/loki
 
   tempo:
-    image: grafana/tempo:2.7.1
+    image: grafana/tempo:2.8.2
     host: 35.200.174.138
     cmd: -config.file=/etc/tempo/tempo.yml
     files:
       - monitoring/tempo/tempo.yml:/etc/tempo/tempo.yml
-    directories:
-      - tempo-data:/var/tempo
+    volumes:
+      - implied-tempo-data:/var/tempo
 
   grafana:
-    image: grafana/grafana:11.5.1
+    image: grafana/grafana:13.1.0
     host: 35.200.174.138
     port: "127.0.0.1:3000:3000"
     env:
@@ -112,11 +111,11 @@ accessories:
         - GF_SECURITY_ADMIN_PASSWORD
     files:
       - monitoring/grafana/provisioning/datasources/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
-    directories:
-      - grafana-data:/var/lib/grafana
+    volumes:
+      - implied-grafana-data:/var/lib/grafana
 
   alloy:
-    image: grafana/alloy:v1.7.1
+    image: grafana/alloy:v1.17.1
     host: 35.200.174.138
     cmd: run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
     options:
@@ -127,7 +126,7 @@ accessories:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 
   node-exporter:
-    image: prom/node-exporter:v1.8.2
+    image: prom/node-exporter:v1.11.1
     host: 35.200.174.138
     cmd: --path.rootfs=/host
     options:
@@ -136,7 +135,7 @@ accessories:
       - /:/host:ro,rslave
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    image: ghcr.io/google/cadvisor:v0.60.3
     host: 35.200.174.138
     options:
       device: /dev/kmsg
@@ -148,7 +147,7 @@ accessories:
       - /dev/disk/:/dev/disk:ro
 
   redis-exporter:
-    image: oliver006/redis_exporter:v1.67.0
+    image: oliver006/redis_exporter:v1.86.0
     host: 35.200.174.138
     env:
       clear:
