@@ -31,6 +31,6 @@ loki.source.docker "containers" {
 
 loki.write "default" {
   endpoint {
-    url = "http://loki:3100/loki/api/v1/push"
+    url = "http://implied-loki:3100/loki/api/v1/push"
   }
 }

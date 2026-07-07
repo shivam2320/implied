@@ -44,7 +44,7 @@ env:
     OTEL_METRICS_EXPORTER: none
     OTEL_LOGS_EXPORTER: none
     OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
-    OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://implied-tempo:4318
     POLYMARKET_GAMMA_URL: https://gamma-api.polymarket.com
     POLYMARKET_CLOB_URL: https://clob.polymarket.com
     POLYMARKET_CRYPTO_TAG_ID: "21"
@@ -66,3 +66,90 @@ accessories:
     cmd: redis-server --appendonly yes
     directories:
       - data:/data
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    host: 35.200.174.138
+    port: "127.0.0.1:9090:9090"
+    cmd: --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=15d --web.enable-lifecycle
+    options:
+      group-add: "1001"
+    files:
+      - monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    directories:
+      - prometheus-data:/prometheus
+
+  loki:
+    image: grafana/loki:3.3.2
+    host: 35.200.174.138
+    cmd: -config.file=/etc/loki/loki-config.yml
+    files:
+      - monitoring/loki/loki-config.yml:/etc/loki/loki-config.yml
+    directories:
+      - loki-data:/loki
+
+  tempo:
+    image: grafana/tempo:2.7.1
+    host: 35.200.174.138
+    cmd: -config.file=/etc/tempo/tempo.yml
+    files:
+      - monitoring/tempo/tempo.yml:/etc/tempo/tempo.yml
+    directories:
+      - tempo-data:/var/tempo
+
+  grafana:
+    image: grafana/grafana:11.5.1
+    host: 35.200.174.138
+    port: "127.0.0.1:3000:3000"
+    env:
+      clear:
+        GF_USERS_ALLOW_SIGN_UP: "false"
+        GF_SERVER_ROOT_URL: https://grafana.implied.osirislabs.xyz
+        GF_SERVER_DOMAIN: grafana.implied.osirislabs.xyz
+      secret:
+        - GF_SECURITY_ADMIN_PASSWORD
+    files:
+      - monitoring/grafana/provisioning/datasources/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
+    directories:
+      - grafana-data:/var/lib/grafana
+
+  alloy:
+    image: grafana/alloy:v1.7.1
+    host: 35.200.174.138
+    cmd: run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
+    options:
+      group-add: "1001"
+    files:
+      - monitoring/alloy/config.alloy:/etc/alloy/config.alloy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    host: 35.200.174.138
+    cmd: --path.rootfs=/host
+    options:
+      pid: host
+    volumes:
+      - /:/host:ro,rslave
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    host: 35.200.174.138
+    options:
+      device: /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.67.0
+    host: 35.200.174.138
+    env:
+      clear:
+        REDIS_ADDR: redis://implied-redis:6379
