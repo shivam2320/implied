@@ -19,6 +19,22 @@ scrape_configs:
     static_configs:
       - targets: ["implied-redis-exporter:9121"]
 
+  - job_name: alloy
+    static_configs:
+      - targets: ["implied-alloy:12345"]
+
+  - job_name: loki
+    static_configs:
+      - targets: ["implied-loki:3100"]
+
+  - job_name: tempo
+    static_configs:
+      - targets: ["implied-tempo:3200"]
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["implied-grafana:3000"]
+
   - job_name: implied-app
     metrics_path: /metrics
     docker_sd_configs:

@@ -117,6 +117,7 @@ accessories:
       - monitoring/grafana/dashboards/implied-containers.json:/etc/grafana/dashboards/implied-containers.json
       - monitoring/grafana/dashboards/implied-redis.json:/etc/grafana/dashboards/implied-redis.json
       - monitoring/grafana/dashboards/implied-logs.json:/etc/grafana/dashboards/implied-logs.json
+      - monitoring/grafana/dashboards/implied-traces.json:/etc/grafana/dashboards/implied-traces.json
     volumes:
       - implied-grafana-data:/var/lib/grafana
 
