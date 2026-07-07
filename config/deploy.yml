@@ -111,6 +111,12 @@ accessories:
         - GF_SECURITY_ADMIN_PASSWORD
     files:
       - monitoring/grafana/provisioning/datasources/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
+      - monitoring/grafana/provisioning/dashboards/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml
+      - monitoring/grafana/dashboards/implied-api.json:/etc/grafana/dashboards/implied-api.json
+      - monitoring/grafana/dashboards/implied-host.json:/etc/grafana/dashboards/implied-host.json
+      - monitoring/grafana/dashboards/implied-containers.json:/etc/grafana/dashboards/implied-containers.json
+      - monitoring/grafana/dashboards/implied-redis.json:/etc/grafana/dashboards/implied-redis.json
+      - monitoring/grafana/dashboards/implied-logs.json:/etc/grafana/dashboards/implied-logs.json
     volumes:
       - implied-grafana-data:/var/lib/grafana
 
