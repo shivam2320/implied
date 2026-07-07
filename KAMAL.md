@@ -37,9 +37,26 @@ Always load secrets before any command that boots containers:
     set -a; source .env.deploy; set +a
     kamal deploy                                  # build → ship → zero-downtime swap
 
-After a schema change (new migration committed):
+## Schema changes / migrations
 
+Migration files ship *inside* the image, so `migrate deploy` must run **after**
+`kamal deploy` — running it before would exec against the old image and skip the
+new migration.
+
+    # 1. locally: create + commit the migration
+    npx prisma migrate dev --name your_change
+    git add -A && git commit -m "migration: your_change"
+
+    # 2. ship the new image (carries the new migration + code)
+    kamal deploy
+
+    # 3. apply pending migrations against the now-live image
     kamal app exec --reuse "npx prisma migrate deploy"
+
+`migrate deploy` is idempotent — safe on every deploy (a no-op when nothing is
+pending). Keep migrations additive (new table/column/index) so new code never
+meets an old schema; for destructive changes (drop/rename) use expand-and-contract
+across two deploys.
 
 ## Rollback
 
