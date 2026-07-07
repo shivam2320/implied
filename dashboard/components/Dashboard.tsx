@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ASSETS, hz, num, sigClass } from '@/lib/format';
-import { tryApi } from '@/lib/api';
+import { tryApi, ENV_API_KEY } from '@/lib/api';
 import * as P from '@/lib/panels';
 import dynamic from 'next/dynamic';
 const LevelsHeatmap = dynamic(() => import('./LevelsHeatmap'), { ssr: false });
@@ -35,8 +35,8 @@ export default function Dashboard() {
   const [asset, setAsset] = useState('BTC');
   const [view, setView] = useState('overview');
   const [horizon, setHorizon] = useState('');
-  const [apiKey, setApiKey] = useState('dev-local-key');
-  const [keyDraft, setKeyDraft] = useState('dev-local-key');
+  const [apiKey, setApiKey] = useState(ENV_API_KEY);
+  const [keyDraft, setKeyDraft] = useState(ENV_API_KEY);
   const [updated, setUpdated] = useState('—');
   const [live, setLive] = useState(false);
   const [events, setEvents] = useState<Ev[]>([]);
@@ -48,7 +48,7 @@ export default function Dashboard() {
     setAsset(localStorage.getItem('imp_asset') || 'BTC');
     setView(localStorage.getItem('imp_view') || 'overview');
     setHorizon(localStorage.getItem('imp_horizon') || '');
-    const k = localStorage.getItem('imp_key') || 'dev-local-key';
+    const k = localStorage.getItem('imp_key') || ENV_API_KEY;
     setApiKey(k);
     setKeyDraft(k);
   }, []);
@@ -305,7 +305,7 @@ export default function Dashboard() {
                 <input className="key" value={keyDraft} onChange={(e) => setKeyDraft(e.target.value)} placeholder="x-api-key" />
                 <button className="primary" onClick={saveKey}>Save &amp; reload</button>
               </div>
-              <div className="sticker" style={{ marginTop: 8 }}>Tiers: <span className="mono">dev-local-key</span> (institutional), <span className="mono">pro-key</span>, <span className="mono">free-key</span>.</div>
+              <div className="sticker" style={{ marginTop: 8 }}>The key defaults to <span className="mono">NEXT_PUBLIC_API_KEY</span> from the deploy env; a value entered here overrides it for this browser.</div>
               <div className="sticker" style={{ marginTop: 6 }}>API origin is set server-side via <span className="mono">API_ORIGIN</span> (proxied at <span className="mono">/v1</span>).</div>
             </div>
           </section>
