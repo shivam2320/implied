@@ -5,19 +5,19 @@ image: implied
 servers:
   web:
     hosts:
-      - <VM_EXTERNAL_IP>
+      - 35.200.174.138
   worker:
     hosts:
-      - <VM_EXTERNAL_IP>
+      - 35.200.174.138
     cmd: node dist/src/queue/worker.entry.js
     proxy: false
 
 ssh:
-  user: <SSH_USER>
+  user: deploy
 
 proxy:
   ssl: true
-  host: <API_DOMAIN>
+  host: implied.osirislabs.xyz
   app_port: 4000
   healthcheck:
     path: /health
@@ -62,7 +62,7 @@ env:
 accessories:
   redis:
     image: redis:7-alpine
-    host: <VM_EXTERNAL_IP>
+    host: 35.200.174.138
     cmd: redis-server --appendonly yes
     directories:
       - data:/data
