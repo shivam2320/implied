@@ -1,128 +1,97 @@
-# Deploying `implied` with Kamal
+# Managing `implied` with Kamal
 
-Kamal ships this app to the VM as a Docker image over SSH (no cloud registry),
-runs the API + worker + Redis, and fronts them with an auto-HTTPS proxy.
+Everything on the VM (`implied.osirislabs.xyz` / `35.200.174.138`) is Kamal-managed:
+the **app** (2 roles) and **9 accessories**, all on the `kamal` Docker network,
+fronted by `kamal-proxy` (auto-HTTPS).
 
-## Setup (once per machine)
+- **App roles:** `web` (Fastify API, :4000) · `worker` (BullMQ)
+- **Accessories:** `redis` · `prometheus` · `loki` · `tempo` · `grafana` ·
+  `alloy` · `node-exporter` · `cadvisor` · `redis-exporter`
+- Kamal runs on your **Mac only**; the server needs just Docker. Install: `gem install kamal`.
 
-Kamal is a Ruby gem. On macOS:
-
-    gem install kamal          # or: brew install kamal
-    kamal version
-
-Needs, locally: **Docker Desktop running** (builds the amd64 image + runs the
-local registry) and **SSH access** to the server (`ssh implied` works).
-
-## How this repo is wired
-
-- `config/deploy.yml` — service `implied`, two roles: `web` (Fastify API) and
-  `worker` (BullMQ). Redis is an accessory. Image ships via `registry: localhost:5555`
-  (local registry over SSH). Build is `arch: amd64` for the Linux VM.
-- Secrets: `env.secret` in deploy.yml → resolved from `.kamal/secrets` → which reads
-  `DATABASE_URL` / `API_KEYS` from your shell (`.env.deploy`).
-- Schema: Prisma migrations in `prisma/migrations/`, applied with `migrate deploy`.
-
-Always load secrets before any command that boots containers:
+Always load secrets first (any command that boots a container needs them):
 
     set -a; source .env.deploy; set +a
 
-## First deploy
+---
 
-    set -a; source .env.deploy; set +a
-    kamal setup                                   # installs Docker, boots proxy + redis + app
-    kamal app exec --reuse "npx prisma migrate deploy"
+## App + worker (`kamal app` / `kamal deploy`)
 
-## Everyday deploy
+`kamal deploy` builds the amd64 image, ships it over SSH, and does a zero-downtime
+swap of **both** roles. It does **not** touch accessories.
 
-    set -a; source .env.deploy; set +a
-    kamal deploy                                  # build → ship → zero-downtime swap
+    kamal deploy                         # build → ship → swap web + worker
+    kamal rollback <SHA>                  # revert to a previous release (no rebuild)
+    kamal app details                     # what's running
+    kamal app logs -f                     # follow web + worker
+    kamal app logs -r worker -n 200       # worker only, last 200 lines
+    kamal app exec --reuse "npx prisma migrate status"
+    kamal app exec -i --reuse "sh"        # shell in a fresh app container
+    kamal app boot | stop | start | restart
 
-## Schema changes / migrations
+First-time only (installs Docker, boots proxy + all accessories + app):
 
-Migration files ship *inside* the image, so `migrate deploy` must run **after**
-`kamal deploy` — running it before would exec against the old image and skip the
-new migration.
+    kamal setup
 
-    # 1. locally: create + commit the migration
-    npx prisma migrate dev --name your_change
-    git add -A && git commit -m "migration: your_change"
+## Schema migrations
 
-    # 2. ship the new image (carries the new migration + code)
+Migrations ship inside the image, so apply them **after** deploy:
+
+    npx prisma migrate dev --name change   # locally, then commit
     kamal deploy
+    kamal app exec --reuse "npx prisma migrate deploy"   # idempotent
 
-    # 3. apply pending migrations against the now-live image
-    kamal app exec --reuse "npx prisma migrate deploy"
+## Accessories (`kamal accessory <cmd> <name|all>`)
 
-`migrate deploy` is idempotent — safe on every deploy (a no-op when nothing is
-pending). Keep migrations additive (new table/column/index) so new code never
-meets an old schema; for destructive changes (drop/rename) use expand-and-contract
-across two deploys.
+    kamal accessory boot all              # boot every accessory (first run)
+    kamal accessory reboot grafana        # re-pull image + re-upload config, recreate
+    kamal accessory restart prometheus    # restart in place
+    kamal accessory stop loki             # stop / start without removing
+    kamal accessory start loki
+    kamal accessory logs alloy -f         # follow one accessory
+    kamal accessory details redis
+    kamal accessory remove cadvisor       # delete container (named volume survives)
 
-## Rollback
+**Changing an accessory** (new image tag in `deploy.yml`, or edited config under
+`monitoring/`) → `kamal accessory reboot <name>`. That re-uploads its `files:` and
+recreates the container. `kamal deploy` will **not** do this.
 
-Instant — reboots a previously built release, no rebuild:
+Examples:
+- New Grafana dashboard JSON in `monitoring/grafana/dashboards/` → `kamal accessory reboot grafana`
+- Edited `monitoring/prometheus/prometheus.yml` → `kamal accessory reboot prometheus`
 
-    kamal app containers            # list running/available versions (git SHAs)
-    kamal rollback <VERSION>        # e.g. kamal rollback a1b2c3d
+## Rollback / releases / locks
 
-## Releases / versions
-
-Each deploy is tagged with the git commit SHA. Deploy from a clean tree so the
-tag matches the code. Inspect what's live:
-
-    kamal details                   # everything: app roles, accessories, proxy
-    kamal app version
-
-## Locks (concurrent-deploy guard)
-
-Kamal auto-takes a deploy lock. If a run crashes and leaves it held:
-
-    kamal lock status
+    kamal app containers                  # list available versions (git SHAs)
+    kamal rollback <SHA>                  # instant revert
+    kamal lock status                     # a crashed deploy left a lock?
     kamal lock release
 
-## Logs
-
-    kamal app logs -f               # follow web + worker
-    kamal app logs -r worker -f     # worker only
-    kamal app logs -n 200           # last 200 lines
-    kamal accessory logs redis -f
-
-## Run commands / shell
-
-    kamal app exec --reuse "node -v"
-    kamal app exec -i --reuse "sh"          # interactive shell in a fresh container
-    kamal app exec --reuse "npx prisma migrate status"
-
-## Secrets & env changes
-
-- Non-secret values live in `deploy.yml` under `env.clear`.
-- Secrets are listed in `env.secret` and pulled from `.kamal/secrets` at boot.
-- Change either → `kamal deploy` (or `kamal env push` to update env without a full deploy).
-
-## Accessories (Redis)
-
-    kamal accessory boot redis
-    kamal accessory reboot redis
-    kamal accessory logs redis -f
-    kamal accessory remove redis            # deletes the container (keeps the data volume unless pruned)
+Deploy from a **clean git tree** so the release SHA matches the code.
 
 ## Proxy / TLS
 
-kamal-proxy terminates HTTPS for `implied.osirislabs.xyz` and auto-provisions the
-Let's Encrypt cert. Needs ports 80 + 443 open and DNS pointing at the VM.
+`kamal-proxy` terminates HTTPS and auto-provisions Let's Encrypt certs.
+Routes: `implied.osirislabs.xyz` → API, `grafana.implied.osirislabs.xyz` → Grafana.
 
-    kamal proxy reboot
     kamal proxy logs -f
+    kamal proxy reboot
+    # Grafana route (accessory, registered once — not auto-managed by kamal):
+    /usr/bin/ssh implied 'docker exec kamal-proxy kamal-proxy deploy grafana \
+      --target implied-grafana:3000 --host grafana.implied.osirislabs.xyz --tls'
 
-## Lifecycle
+## Health & dashboards
 
-    kamal app boot | stop | start | restart
-    kamal remove                    # tears down app + accessories + proxy on the server
+- API: `https://implied.osirislabs.xyz/health` · `/ready` · `/metrics` · `/docs`
+- Grafana: `https://grafana.implied.osirislabs.xyz` (admin) — dashboards: API, Host,
+  Containers, Redis, Logs (auto-provisioned).
 
-## Observability (separate, not Kamal-managed)
+## Secrets & env
 
-The LGTM stack runs from `monitoring/docker-compose.observability.yml` on the same
-VM (it joins Kamal's `kamal` network). Deploy/update it with:
+- Non-secret env: `deploy.yml` → `env.clear`. Secrets: `env.secret` ← `.kamal/secrets`
+  ← your shell (`.env.deploy`: `DATABASE_URL`, `API_KEYS`, `GF_SECURITY_ADMIN_PASSWORD`).
+- Change env → `kamal deploy` (app) or `kamal accessory reboot <name>` (accessory).
 
-    spush implied ./monitoring /home/deploy
-    /usr/bin/ssh implied 'cd ~/monitoring && docker compose -f docker-compose.observability.yml up -d'
+## Tear down
+
+    kamal remove                          # removes app + accessories + proxy
