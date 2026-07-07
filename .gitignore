@@ -9,3 +9,8 @@ coverage/
 *.test.*
 *.md
 .claude
+
+# Kamal — never commit secrets
+.kamal/secrets
+.env.deploy
+monitoring/.env

@@ -70,7 +70,7 @@ export const authPlugin = fp(async function authPlugin(app: FastifyInstance) {
       req.auth = { keyId: 'auth-disabled', tier: 'INSTITUTIONAL', rateLimitPerMin: 100_000 };
       return;
     }
-    if (req.routeOptions.config?.public) return;
+    if (req.routeOptions.config?.public || req.routeOptions.url === '/metrics') return;
 
     const raw = extractKey(req);
     if (!raw) throw new UnauthorizedError();

@@ -6,6 +6,7 @@ import underPressure from '@fastify/under-pressure';
 import websocket from '@fastify/websocket';
 import swagger from '@fastify/swagger';
 import scalar from '@scalar/fastify-api-reference';
+import fastifyMetrics from 'fastify-metrics';
 import {
   serializerCompiler,
   validatorCompiler,
@@ -53,6 +54,8 @@ export async function buildApp() {
 
   await app.register(errorHandlerPlugin);
 
+  await app.register(fastifyMetrics.default, { endpoint: '/metrics' });
+
   // ─── Security & hardening ───────────────────────────────────────────────
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cors, { origin: true });
@@ -71,7 +74,7 @@ export async function buildApp() {
     timeWindow: config.rateLimit.window,
     redis,
     keyGenerator: (req) => req.auth?.keyId ?? req.ip,
-    allowList: (req) => req.routeOptions.config?.public === true,
+    allowList: (req) => req.routeOptions.config?.public === true || req.routeOptions.url === '/metrics',
     errorResponseBuilder: (_req, ctx) => ({
       error: {
         code: 'RATE_LIMITED',
