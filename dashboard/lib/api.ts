@@ -1,9 +1,11 @@
 // Tiny API client for the Implied backend. Requests go to same-origin `/v1`,
 // which Next rewrites to the backend (see next.config.mjs) — no CORS needed.
 
+export const ENV_API_KEY = process.env.NEXT_PUBLIC_API_KEY || 'dev-local-key';
+
 export function getKey(): string {
-  if (typeof window === 'undefined') return 'dev-local-key';
-  return localStorage.getItem('imp_key') || 'dev-local-key';
+  if (typeof window === 'undefined') return ENV_API_KEY;
+  return localStorage.getItem('imp_key') || ENV_API_KEY;
 }
 
 export async function api<T = any>(path: string): Promise<T> {
