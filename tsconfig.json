@@ -6,6 +6,8 @@
     "lib": ["ES2022"],
     "outDir": "dist",
     "rootDir": ".",
+    "moduleDetection": "force",
+    "isolatedModules": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
@@ -17,11 +19,7 @@
     "skipLibCheck": true,
     "declaration": false,
     "sourceMap": true,
-    "verbatimModuleSyntax": false,
-    "baseUrl": ".",
-    "paths": {
-      "@/*": ["src/*"]
-    }
+    "verbatimModuleSyntax": true
   },
   "include": ["src/**/*.ts", "prisma/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["node_modules", "dist"]
