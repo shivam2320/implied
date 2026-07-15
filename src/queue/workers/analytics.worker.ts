@@ -2,6 +2,7 @@ import { Worker } from 'bullmq';
 import { bullConnection, QUEUE_NAMES } from '../connection.js';
 import { logger } from '../../lib/logger.js';
 import { runAllAnalytics, publishRegimeIfChanged } from '../../analytics/analytics.service.js';
+import { runSentimentCoreCycle } from '../../modules/insights/sentimentCore.service.js';
 import { runNarratives } from '../../analytics/narrative.engine.js';
 import { generateSignals } from '../../signals/signal.generator.js';
 import { evaluateSignalOutcomes } from '../../signals/signal.performance.js';
@@ -24,6 +25,13 @@ export function createAnalyticsWorker(): Worker {
       const signalStats = await generateSignals(bundles, narratives);
       const outcomes = await evaluateSignalOutcomes();
       await publishRegimeIfChanged();
+      // Experimental distribution-fitted sentiment core — isolated so a failure
+      // here never affects the classic analytics pipeline above.
+      try {
+        await runSentimentCoreCycle();
+      } catch (err) {
+        logger.error({ err }, 'sentiment-core cycle failed (non-fatal)');
+      }
       return {
         assets: bundles.length,
         narratives: narratives.length,

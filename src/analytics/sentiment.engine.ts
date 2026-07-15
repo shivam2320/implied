@@ -42,6 +42,43 @@ export function bullishProbability(m: MarketView): number | null {
 // |strike − spot| / spot below this ⇒ at-the-money coin-flip, not directional.
 const ATM_BAND = 0.01;
 
+// Sentiment beyond ±this counts as a full-strength direction for the smart-money
+// alignment check; near-neutral sentiment shouldn't be sharpened either way.
+const SENT_DIRECTION_REF = 0.3;
+// Max conviction swing (±) from smart-money alignment when it fully agrees/opposes.
+const SMART_ALIGN_WEIGHT = 0.2;
+
+export interface SentimentContext {
+  /**
+   * Smart-money bullish lean in [0,1] (0.5 = neutral), holder-backed only. When
+   * provided, conviction gains a direction-aware alignment term: it's nudged up
+   * when large/informed capital leans the SAME way as the score and down when it
+   * leans the opposite (informed money fading the crowd ⇒ trust the read less).
+   * Pass null when no real holder capital is available — conviction then uses the
+   * original volume+agreement blend unchanged.
+   */
+  smartLean?: number | null;
+}
+
+/**
+ * Conviction in [0,1]: how much to trust the sentiment read. Base = volume scale
+ * × cross-market agreement. A holder-backed smart-money lean adjusts it up or down
+ * by how well informed capital aligns with the score's direction.
+ */
+function convictionScore(
+  volScale: number,
+  agreement: number,
+  score: number,
+  smartLean: number | null,
+): number {
+  const base = 0.6 * volScale + 0.4 * agreement;
+  if (smartLean == null) return clamp(base, 0, 1);
+  const smartDir = clamp((smartLean - 0.5) * 2, -1, 1); // smart lean → [-1,1]
+  const sentDir = clamp(score / SENT_DIRECTION_REF, -1, 1); // soft crowd direction
+  const alignment = sentDir * smartDir; // [-1,1]: + when they agree, − when opposed
+  return clamp(base + SMART_ALIGN_WEIGHT * alignment, 0, 1);
+}
+
 /**
  * Directional skew of the "above $X" / "dip to $X" threshold ladder, comparing
  * the odds of breaking UP vs DOWN at distance from spot. An "above $60k at 98c"
@@ -97,7 +134,7 @@ export function computeLadderSkew(set: AssetMarketSet): number | null {
   return Math.round(clamp((breakUp - breakDown) / total, -1, 1) * 1000) / 1000;
 }
 
-export function computeSentiment(set: AssetMarketSet): SentimentResult {
+export function computeSentiment(set: AssetMarketSet, ctx?: SentimentContext): SentimentResult {
   const contributing = set.markets
     .map((m) => ({ m, bull: bullishProbability(m) }))
     .filter((x): x is { m: MarketView; bull: number } => x.bull != null);
@@ -164,16 +201,17 @@ export function computeSentiment(set: AssetMarketSet): SentimentResult {
   const momentum = weightedMean(slopes, weights) ?? 0;
   const acceleration = weightedMean(accelParts, weights) ?? 0;
 
-  // Conviction: volume scale × agreement (inverse dispersion of bullish probs).
+  // Score blends static bias with momentum (momentum scaled up since slopes are small).
+  const score = clamp(tanhScale(0.7 * bias + 12 * momentum), -1, 1);
+
+  // Conviction: volume scale × agreement (inverse dispersion of bullish probs),
+  // then adjusted by smart-money alignment with the score when holder-backed.
   const totalVol = weights.reduce((a, b) => a + b, 0);
   const volScale = clamp(Math.log10(totalVol + 1) / 7, 0, 1); // ~10M volume ⇒ ~1
   const spread =
     bullProbs.reduce((acc, p) => acc + Math.abs(p - meanBull), 0) / bullProbs.length;
   const agreement = clamp(1 - spread / 0.5, 0, 1);
-  const conviction = clamp(0.6 * volScale + 0.4 * agreement, 0, 1);
-
-  // Score blends static bias with momentum (momentum scaled up since slopes are small).
-  const score = clamp(tanhScale(0.7 * bias + 12 * momentum), -1, 1);
+  const conviction = convictionScore(volScale, agreement, score, ctx?.smartLean ?? null);
 
   return {
     asset: set.asset,

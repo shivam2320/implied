@@ -92,6 +92,60 @@ export function renderSentimentTimeframes(s: any): string {
     <table><tr><th>Timeframe</th><th>Sentiment</th><th>Momentum</th></tr><tbody>${rows}</tbody></table>`;
 }
 
+// Distribution-fitted sentiment (v2, experimental). Shows the headline fit, the
+// per-bucket breakdown (drift/skew/momentum) and any dislocations the fit found.
+export function renderSentimentV2(v: any): string {
+  if (!v) return EMPTY;
+  const h = v.headline;
+  const clr = (l: string) => (l && /bull/i.test(l) ? 'green' : l && /bear/i.test(l) ? 'red' : 'gold');
+  const pill = (l: string) => (l && /bull/i.test(l) ? 'up' : l && /bear/i.test(l) ? 'down' : '');
+  const head = h
+    ? `<div style="font-size:22px;font-weight:800" class="${clr(h.label)}">${h.label}<span class="sticker"> · ${h.bucket} · score ${num(h.score)}</span></div>
+       <div class="legend" style="margin-top:8px">
+         <span>Bias <span class="${cls(h.bias)}">${num(h.bias, 3)}</span></span>
+         <span>Drift <span class="${cls(h.drift)}">${num(h.drift, 3)}</span></span>
+         <span>Skew <span class="${cls(h.skew5)}">${num(h.skew5, 3)}</span></span>
+         <span>Momentum z <span class="${cls(h.momentum_z)}">${num(h.momentum_z, 2)}</span></span>
+         <span>Conviction <b>${num(h.conviction)}</b></span>
+         <span>Fit RMSE <b class="mono">${num(h.fit_rmse, 3)}</b></span>
+         <span>Coverage <b class="mono ${h.coverage != null && h.coverage < 0.15 ? 'red' : ''}">${h.coverage == null ? '—' : num(h.coverage, 2)}</b>${h.coverage != null && h.coverage < 0.15 ? ' <span class="muted">· drift damped</span>' : ''}</span>
+       </div>`
+    : `<div class="muted">No fitted bucket yet — run the worker</div>`;
+
+  const rows = (v.buckets || [])
+    .map((b: any) => {
+      if (b.score == null)
+        return `<tr><td style="text-align:left">${b.bucket}</td><td colspan="4" class="muted">${b.n_markets} mkts · insufficient</td></tr>`;
+      return `<tr>
+        <td style="text-align:left">${b.bucket} <span class="muted" style="font-size:10px">${b.n_markets} mkts</span></td>
+        <td><span class="pill ${pill(b.label)}">${b.label}</span> <span class="mono">${num(b.score)}</span></td>
+        <td class="mono ${cls(b.drift)}">${num(b.drift, 3)}</td>
+        <td class="mono ${cls(b.skew5)}">${num(b.skew5, 3)}</td>
+        <td class="mono ${cls(b.momentum_z)}">${num(b.momentum_z, 2)}</td></tr>`;
+    })
+    .join('');
+  const table = `<div class="sticker" style="margin:12px 0 4px">BY TIMEFRAME — drift (center) · skew · momentum z</div>
+    <table><tr><th>Bucket</th><th>Score</th><th>Drift</th><th>Skew</th><th>Mom z</th></tr><tbody>${rows}</tbody></table>`;
+
+  const dis = ((h && h.dislocations) || []).slice(0, 6);
+  const disTable = dis.length
+    ? `<div class="sticker" style="margin:12px 0 4px">DISLOCATIONS — model vs market (headline bucket)</div>
+       <table><tr><th>Market</th><th>Model</th><th>Market</th><th>Resid</th></tr><tbody>${dis
+         .map(
+           (x: any) =>
+             `<tr><td style="text-align:left" class="mono" title="${x.marketId}">${String(x.marketId).slice(0, 10)}…</td><td class="mono">${num(x.modelP)}</td><td class="mono">${num(x.marketP)}</td><td class="mono ${cls(x.residual)}">${num(x.residual, 3)}</td></tr>`,
+         )
+         .join('')}</tbody></table>`
+    : '';
+
+  const divg =
+    h && h.deribit_divergence != null
+      ? `<div class="sticker" style="margin-top:8px">Options-vol divergence <b class="mono">${num(h.deribit_divergence, 3)}</b> · PM vol − options vol</div>`
+      : '';
+  const src = v.source ? `<div class="sticker muted" style="margin-top:6px">source: ${v.source} · experimental, alongside the classic engine</div>` : '';
+  return head + table + disTable + divg + src;
+}
+
 export function renderVolDetail(d: any): string {
   if (!d) return EMPTY;
   const v = d.volatility, u = d.outcome_uncertainty || {};

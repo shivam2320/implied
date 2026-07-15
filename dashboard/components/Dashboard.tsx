@@ -67,13 +67,15 @@ export default function Dashboard() {
     const a = asset;
     // Flow & surprises are scoped to the selected asset so the table shows only
     // that asset's markets, not the whole global book.
-    const [meta, skew, positioning, smart, tail, levels, flow, surprises, upDown, sentimentTf] = await Promise.all([
+    const [meta, skew, positioning, smart, tail, levels, flow, surprises, upDown, sentimentTf, sentimentV2] = await Promise.all([
       tryApi(`/assets/${a}${hq}`), tryApi(`/assets/${a}/skew${hq}`), tryApi(`/assets/${a}/positioning${hq}`),
       tryApi(`/assets/${a}/smart-money${hq}`), tryApi(`/assets/${a}/tail-risk${hq}`), tryApi(`/assets/${a}/levels${hq}`),
       tryApi(`/flow?asset=${a}&limit=12`), tryApi(`/top-surprises?asset=${a}&limit=10`),
       // Resolve the asset's up/down markets so Holders can show a real yes-vs-no book.
       tryApi(`/markets?asset=${a}&market_type=UP_DOWN&status=OPEN&limit=50`),
       tryApi(`/assets/${a}/sentiment${hq}`),
+      // Experimental distribution-fitted sentiment (per-bucket, not horizon-scoped).
+      tryApi(`/assets/${a}/sentiment-v2`),
     ]);
     // Pick the nearest-dated up/down market (soonest future expiry) and pull its holders.
     let holders = null;
@@ -86,7 +88,7 @@ export default function Dashboard() {
       )[0];
       if (pick) holders = await tryApi(`/markets/${pick.id}/holders`);
     }
-    setAd({ meta, skew, positioning, smart, tail, levels, flow, surprises, holders, sentimentTf });
+    setAd({ meta, skew, positioning, smart, tail, levels, flow, surprises, holders, sentimentTf, sentimentV2 });
   }, [asset, hq]);
 
   // poll everything (keeps view-switching instant); re-runs when asset/horizon/key change
@@ -228,6 +230,7 @@ export default function Dashboard() {
             <div className="grid cols-2">
               <Panel title="Sentiment Detail" html={P.renderSentimentDetail(meta)} />
               <Panel title="Sentiment by Timeframe" tag="daily / weekly / monthly" html={P.renderSentimentTimeframes(ad.sentimentTf)} />
+              <Panel title="Sentiment v2" tag="distribution-fitted · experimental" html={P.renderSentimentV2(ad.sentimentV2)} />
               <Panel title="Crowd Positioning" tag="volume-weighted" html={P.renderPositioning(ad.positioning)} />
             </div>
           </section>

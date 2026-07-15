@@ -208,10 +208,13 @@ export async function runAssetAnalytics(asset: string): Promise<AssetAnalyticsBu
 
   // Direction/momentum-based metrics are computed on the full market set (they
   // aggregate directional + upside markets regardless of a single expiry).
-  const sentiment = computeSentiment(full);
+  const smartMoney = computeSmartMoney(full); // asset-global; replicated per horizon
+  // Smart-money lean sharpens sentiment conviction (alignment term) — only when
+  // holder-backed; the depth proxy would be circular with volume.
+  const smartLean = smartMoney.proxy === 'holders' ? smartMoney.smartMoneySentiment : null;
+  const sentiment = computeSentiment(full, { smartLean });
   const breakout = computeBreakout(full);
   const divergences = detectDivergences(full, sentiment);
-  const smartMoney = computeSmartMoney(full); // asset-global; replicated per horizon
   const flowVolatility = computeVolatilityFlow(full, cycleStart.getTime()); // repricing-intensity vol
 
   // Real-capital input for the confidence score: total holder AUM across the

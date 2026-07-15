@@ -107,7 +107,10 @@ export function getSentiment(asset: string, horizon?: string) {
     // Sentiment is asset-global (all directional markets); the timeframe split
     // buckets those markets by expiry (daily/weekly/monthly/longer).
     const { full, horizonServed, available } = await resolveOr404(asset, horizon);
-    const s = computeSentiment(full);
+    // Holder-backed smart-money lean sharpens conviction (alignment term).
+    const sm = computeSmartMoney(full);
+    const smartLean = sm.proxy === 'holders' ? sm.smartMoneySentiment : null;
+    const s = computeSentiment(full, { smartLean });
     const timeframes = computeSentimentTimeframes(full);
     return {
       asset: s.asset,

@@ -24,8 +24,12 @@ const EnvSchema = z.object({
 
   POLYMARKET_GAMMA_URL: z.string().url().default('https://gamma-api.polymarket.com'),
   POLYMARKET_CLOB_URL: z.string().url().default('https://clob.polymarket.com'),
-  // Polymarket "Crypto" tag id — used to fetch only crypto markets from Gamma.
+  // Polymarket "Crypto" tag id — the main price-market fetch.
   POLYMARKET_CRYPTO_TAG_ID: z.coerce.number().int().positive().default(21),
+  // Extra Gamma tag ids for event/macro markets (Fed, recession, ETF, …) that
+  // feed the narrative engine + market regime. Comma-separated. 100328=Economy,
+  // 833=ETF. These live outside the Crypto tag, so we fetch them explicitly.
+  POLYMARKET_EVENT_TAG_IDS: z.string().default('100328,833'),
   // Max crypto markets to pull per cycle (Gamma caps a page at 100; we paginate).
   POLYMARKET_MARKET_LIMIT: z.coerce.number().int().positive().max(2000).default(300),
   // Reference spot price feed for the divergence/expected-move engines.
@@ -87,6 +91,9 @@ export const config = {
     gammaUrl: env.POLYMARKET_GAMMA_URL,
     clobUrl: env.POLYMARKET_CLOB_URL,
     cryptoTagId: env.POLYMARKET_CRYPTO_TAG_ID,
+    eventTagIds: env.POLYMARKET_EVENT_TAG_IDS.split(',')
+      .map((s) => parseInt(s.trim(), 10))
+      .filter((n) => Number.isFinite(n)),
     marketLimit: env.POLYMARKET_MARKET_LIMIT,
     spotPriceUrl: env.SPOT_PRICE_URL,
     pollIntervalMs: env.INGESTION_POLL_INTERVAL_MS,

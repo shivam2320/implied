@@ -47,6 +47,8 @@ class PolymarketGammaSource implements MarketSource {
   // Imminent (hourly) price ladders carry ~zero volume, so volume ranking never
   // reaches them. We grab them by soonest-expiry over a short look-ahead instead.
   private static readonly IMMINENT_HOURS = 4;
+  // Per-event-tag fetch cap (top by volume) — enough to seed the narratives.
+  private static readonly EVENT_TAG_LIMIT = 80;
 
   async fetchMarkets(limit = config.ingestion.marketLimit): Promise<RawPolymarketMarket[]> {
     const target = Math.min(limit, config.ingestion.marketLimit);
@@ -76,6 +78,13 @@ class PolymarketGammaSource implements MarketSource {
       order: 'endDate',
       ascending: 'true',
     });
+
+    // 4) Event/macro markets (Fed, recession, ETF, …) that feed the narrative
+    //    engine + market regime. These live under non-crypto tags, so fetch each
+    //    explicitly, top-by-volume. Capped per tag — small next to the price passes.
+    for (const tagId of config.ingestion.eventTagIds) {
+      await this.collect(byId, PolymarketGammaSource.EVENT_TAG_LIMIT, { tag_id: String(tagId) });
+    }
 
     const all = [...byId.values()];
     logger.info({ count: all.length }, 'fetched live polymarket crypto markets');

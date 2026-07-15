@@ -3,6 +3,7 @@ import type { ApiKeyTier } from '@prisma/client';
 import { z } from 'zod';
 import { AssetParam } from '../../api/shared.schema.js';
 import * as service from './insights.service.js';
+import { getSentimentCore } from './sentimentCore.service.js';
 
 const HorizonQuery = z.object({ horizon: z.string().optional() });
 
@@ -43,6 +44,9 @@ export async function insightsRoutes(app: FastifyInstance): Promise<void> {
   assetRoute('/assets/:asset/conviction', 'Market consensus strength (0–100)', service.getConviction);
   assetRoute('/assets/:asset/positioning', 'Crowd positioning: bullish / bearish / neutral % of volume', service.getPositioning);
   assetRoute('/assets/:asset/sentiment', 'Sentiment score + per-timeframe lean (daily/weekly/monthly/longer)', service.getSentiment);
+  // Experimental: distribution-fitted sentiment core (runs on degraded live data,
+  // alongside the classic engine — not yet the source of truth).
+  assetRoute('/assets/:asset/sentiment-v2', 'Distribution-fitted sentiment (experimental) — per-bucket fit, drift/skew, spot-residual momentum', getSentimentCore);
   // ── Pro ──
   assetRoute('/assets/:asset/distribution-shift', 'How the implied expected price is shifting over time', service.getDistributionShift, 'PRO');
   assetRoute('/assets/:asset/cliffs', 'Support/resistance cliffs in the strike probability curve', service.getCliffs, 'PRO');
