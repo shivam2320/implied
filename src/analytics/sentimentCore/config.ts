@@ -34,6 +34,7 @@ export interface SentimentCoreConfig {
     coldSigma2Factor: number;
     coldLambda: number;
     skewMoneyness: number; // ±5% strikes for the risk-reversal skew
+    driftTauFloorHours: number; // floor τ in the drift denominator (σ_ref·√τ→0 near expiry amplifies median noise)
     fallbackAnnualVol: number; // σ_ref used when neither options IV nor realized vol resolves
     dislocationThreshold: number; // |residual| beyond which a market is a dislocation
     // Strike-coverage guard: with a one-sided ladder the median (drift) and skew are
@@ -114,6 +115,19 @@ export interface SentimentCoreConfig {
       dwellCycles: number; // condition must hold this many consecutive cycles to switch
     };
   };
+  levels: {
+    // Per-bucket ±band around spot; strikes beyond are excluded. (No hourly bucket:
+    // sub-2h markets are filtered platform-wide, so hourly S/R is always null.)
+    bandPct: Record<'daily' | 'weekly' | 'monthly' | 'longer', number>;
+    // Per-bucket near-certainty tiers for a strike to be a level.
+    tiers: Record<'daily' | 'weekly' | 'monthly' | 'longer', { decent: number; strong: number; veryStrong: number }>;
+    isotonicFlag: number; // |raw − isotonic| beyond this → a monotonicity dislocation
+    cliffMergeMinDensity: number; // min step density (mass per price-fraction) to join a wall run
+    cliffMaxSpanPct: number; // a merged wall wider than this (of spot) is slope, not a cliff
+    cliffMassFloor: number; // merged wall needs at least this much total mass
+    overroundFlag: number; // |Σp − 1| beyond this on a range group → an overround dislocation
+    rangeNoCutoff: { decent: number; strong: number; veryStrong: number };
+  };
 }
 
 export const defaultSentimentCoreConfig: SentimentCoreConfig = {
@@ -142,6 +156,7 @@ export const defaultSentimentCoreConfig: SentimentCoreConfig = {
     coldSigma2Factor: 1.5,
     coldLambda: 0.7,
     skewMoneyness: 0.05,
+    driftTauFloorHours: 2,
     fallbackAnnualVol: 0.6,
     dislocationThreshold: 0.05,
     coverageBalanceRef: 0.15,
@@ -216,6 +231,21 @@ export const defaultSentimentCoreConfig: SentimentCoreConfig = {
       compressionExit: 45,
       dwellCycles: 3,
     },
+  },
+  levels: {
+    bandPct: { daily: 0.15, weekly: 0.25, monthly: 0.4, longer: 0.4 },
+    tiers: {
+      daily: { decent: 0.85, strong: 0.9, veryStrong: 0.98 },
+      weekly: { decent: 0.8, strong: 0.85, veryStrong: 0.95 },
+      monthly: { decent: 0.75, strong: 0.8, veryStrong: 0.9 },
+      longer: { decent: 0.75, strong: 0.8, veryStrong: 0.9 },
+    },
+    isotonicFlag: 0.04,
+    cliffMergeMinDensity: 3.0,
+    cliffMaxSpanPct: 0.08,
+    cliffMassFloor: 0.1,
+    overroundFlag: 0.03,
+    rangeNoCutoff: { decent: 0.7, strong: 0.98, veryStrong: 0.995 },
   },
 };
 

@@ -45,6 +45,29 @@ export function modelQuote(c: MarketConstraint, t: MixtureParams): number {
   }
 }
 
+/**
+ * The survival-curve point a ladder market implies from its *debiased* price:
+ * S(K) = P(finish ≥ K). Encodes the market-kind → survival mapping in ONE place
+ * (the same convention as `modelQuote`), so consumers (support/resistance) never
+ * re-read raw prices or re-implement dip handling:
+ *   ABOVE / UP_DOWN : S(K) = pDebiased            (K = strike / session open)
+ *   DIP             : S(K) = 1 − pDebiased/2      (reflection: touch → terminal)
+ *   RANGE           : not a single-threshold point → null
+ * A future DIP listing is therefore handled here, correctly, with no change to the
+ * levels module.
+ */
+export function constraintSurvival(c: MarketConstraint): { strike: number; survival: number } | null {
+  switch (c.kind) {
+    case 'ABOVE':
+    case 'UP_DOWN':
+      return { strike: c.strikes[0]!, survival: c.pDebiased };
+    case 'DIP':
+      return { strike: c.strikes[0]!, survival: 1 - c.pDebiased / 2 };
+    case 'RANGE':
+      return null;
+  }
+}
+
 /** Std of ln(S_T) under the mixture (analytic from mixture moments). */
 export function mixtureLogStd(t: MixtureParams): number {
   const m = t.lambda * t.mu1 + (1 - t.lambda) * t.mu2;
@@ -126,7 +149,13 @@ export function fitBucket(input: FitBucketInput): BucketFit | null {
   // Derived surface quantities.
   const medianLnK = bisect((lnK) => mixtureCdfLn(lnK, params), lnSpot - 8, lnSpot + 8, 0.5);
   const medianF = Math.exp(medianLnK);
-  const rawDrift = Math.log(medianF / spot) / Math.max(sigmaRefSqrtTau, 1e-6);
+  // Drift normalizes by σ_ref·√τ, which collapses to 0 as τ→0 and turns tiny median
+  // noise into huge swings in the final hour (P1: <1h drift spanned ±1.7 on pure
+  // quote noise). Floor τ for the drift denominator only — the true σ_ref·√τ above
+  // is still used for the vol ratio / divergence, which genuinely shrink near expiry.
+  const tauFloorYears = cfg.fit.driftTauFloorHours / (365.25 * 24);
+  const driftDenom = Math.max(sigmaRef * Math.sqrt(Math.max(tauBucket, tauFloorYears)), 1e-6);
+  const rawDrift = Math.log(medianF / spot) / driftDenom;
   const mUp = cfg.fit.skewMoneyness;
   const rawSkew5 = 1 - mixtureCdf((1 + mUp) * spot, params) - mixtureCdf((1 - mUp) * spot, params);
 

@@ -17,6 +17,7 @@ import { fitBucket } from './distribution.js';
 import { marketDelta, barAggregate, updateMomentum, momentumOutput, type MarketBarEntry } from './momentum.js';
 import { assembleBucketOutput, computeScore, pickHeadline, type SentimentCoreOutput } from './score.js';
 import { computeBucketVolatility, initVolBucketState, type VolatilityOutput } from './volatility.js';
+import { computeBucketLevels, type LevelsOutput } from './levels.js';
 import { getAssetState, type AssetState, type SentimentCoreState } from './persistence.js';
 
 const ALL_BUCKETS: ExpiryBucket[] = ['daily', 'weekly', 'monthly', 'longer'];
@@ -37,6 +38,7 @@ export interface RunAssetResult {
   outputs: SentimentCoreOutput[]; // one per bucket (never omitted)
   headline: SentimentCoreOutput | null;
   volatility: VolatilityOutput[]; // one per bucket (never omitted)
+  levels: LevelsOutput[]; // support/resistance, one per bucket (stateless)
   state: SentimentCoreState; // advanced (persist this)
 }
 
@@ -61,7 +63,7 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
 
   // Without spot we cannot classify strikes; return empty buckets, state untouched.
   if (spot == null || spot <= 0) {
-    return { outputs: emptyOutputs(asset, nowMs), headline: null, volatility: [], state: input.state };
+    return { outputs: emptyOutputs(asset, nowMs), headline: null, volatility: [], levels: [], state: input.state };
   }
 
   // Module 1 → 3: constraints, debiased.
@@ -164,6 +166,12 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
     return output;
   });
 
+  // Support & resistance (v2): per-bucket, stateless — reads the same debiased
+  // constraints + fit, groups by expiry internally.
+  const levels: LevelsOutput[] = ALL_BUCKETS.map((b) =>
+    computeBucketLevels({ bucket: b, cons: byBucket.get(b)!, fit: fits.get(b) ?? null, spot, nowMs, cfg }),
+  );
+
   const nextAssetState: AssetState = {
     warmParams,
     preTanhHistory,
@@ -177,7 +185,7 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
     assets: { ...input.state.assets, [asset]: nextAssetState },
   };
 
-  return { outputs, headline: pickHeadline(outputs), volatility, state };
+  return { outputs, headline: pickHeadline(outputs), volatility, levels, state };
 }
 
 function emptyOutputs(asset: string, nowMs: number): SentimentCoreOutput[] {

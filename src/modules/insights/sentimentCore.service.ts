@@ -19,6 +19,7 @@ import { emptyState, type SentimentCoreState } from '../../analytics/sentimentCo
 import type { SpotReader, VolReader, RealizedVolReader } from '../../analytics/sentimentCore/sources.js';
 import type { SentimentCoreOutput } from '../../analytics/sentimentCore/score.js';
 import type { VolatilityOutput } from '../../analytics/sentimentCore/volatility.js';
+import type { LevelsOutput } from '../../analytics/sentimentCore/levels.js';
 import {
   marketRowsToRaw,
   realizedVolFromTicks,
@@ -52,6 +53,7 @@ export interface SentimentCoreSnapshot {
   headline: SentimentCoreOutput | null;
   buckets: SentimentCoreOutput[];
   volatility: VolatilityOutput[]; // per-bucket volatility (Flow + Uncertainty)
+  levels: LevelsOutput[]; // per-bucket support/resistance
   legacy_flow: number | null; // classic engine's Flow score, for parallel comparison (temporary)
   ts: string;
   source: 'live-degraded';
@@ -171,6 +173,7 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
         headline: res.headline,
         buckets: res.outputs,
         volatility: res.volatility,
+        levels: res.levels,
         legacy_flow: await legacyFlow(asset),
         ts: new Date(nowMs).toISOString(),
         source: 'live-degraded',
@@ -218,5 +221,5 @@ async function computeReadOnly(asset: string): Promise<SentimentCoreSnapshot | n
   const { spotReader, volReader, realizedVolReader } = buildReaders(spotByAsset, ticksByAsset);
   const rawMarkets = marketRowsToRaw(rows as MarketRow[], spot, nowMs);
   const res = runAsset({ asset, rawMarkets, nowMs, spotReader, volReader, realizedVolReader, state: emptyState() });
-  return { asset, headline: res.headline, buckets: res.outputs, volatility: res.volatility, legacy_flow: await legacyFlow(asset), ts: new Date(nowMs).toISOString(), source: 'live-degraded' };
+  return { asset, headline: res.headline, buckets: res.outputs, volatility: res.volatility, levels: res.levels, legacy_flow: await legacyFlow(asset), ts: new Date(nowMs).toISOString(), source: 'live-degraded' };
 }
