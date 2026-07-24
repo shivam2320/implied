@@ -5,6 +5,7 @@ import { tryApi, ENV_API_KEY } from '@/lib/api';
 import * as P from '@/lib/panels';
 import dynamic from 'next/dynamic';
 const LevelsHeatmap = dynamic(() => import('./LevelsHeatmap'), { ssr: false });
+const DistributionCurve = dynamic(() => import('./DistributionCurve'), { ssr: false });
 
 type Group = { group: string; items: { v: string; label: string; ic: string; badge?: string }[] };
 const NAV: Group[] = [
@@ -199,12 +200,16 @@ export default function Dashboard() {
               </span>
             </div>
             <div className="title gold">{asset} Intelligence Board</div>
-            <H className="chips" html={P.renderSnapshotChips(asset, meta, dailySent, dailySmart)} />
-            <H className="stats" html={P.renderSnapshotStats(meta, dailySent, dailySmart)} />
+            <H className="chips" html={P.renderSnapshotChips(asset, meta, dailySent, dailySmart, ad.sentimentV2)} />
+            <H className="stats" html={P.renderSnapshotStats(meta, dailySent, dailySmart, ad.sentimentV2)} />
           </div>
 
           {/* views */}
           <section className={'view' + (view === 'overview' ? ' active' : '')}>
+            <div className="panel" style={{ marginBottom: 14 }}>
+              <h3>Implied Distribution <span className="tag">the object every metric reads off · fitted every 60s</span></h3>
+              <DistributionCurve v2={ad.sentimentV2} />
+            </div>
             <div className="grid cols-3">
               <div className="panel" style={{ gridColumn: 'span 1' }}><h3>Market Regime</h3><H html={P.renderRegime(gd.regime)} /></div>
               <div className="panel" style={{ gridColumn: 'span 2' }}><h3>Asset Snapshot <span className="tag">key metrics</span></h3><H className="cards" html={P.renderMetrics(meta, dailySent, dailySmart)} /></div>
@@ -227,6 +232,10 @@ export default function Dashboard() {
           <section className={'view' + (view === 'sentiment' ? ' active' : '')}>
             <div className="view-head">Sentiment &amp; Trend</div>
             <div className="view-sub">Directional belief: level, momentum, conviction & crowd positioning</div>
+            <div className="panel" style={{ marginBottom: 14 }}>
+              <h3>Implied Distribution <span className="tag">drift · skew · median · sentiment all read off this</span></h3>
+              <DistributionCurve v2={ad.sentimentV2} />
+            </div>
             <div className="grid cols-2">
               <Panel title="Sentiment Detail" html={P.renderSentimentDetail(meta)} />
               <Panel title="Sentiment by Timeframe" tag="daily / weekly / monthly" html={P.renderSentimentTimeframes(ad.sentimentTf)} />
@@ -239,7 +248,7 @@ export default function Dashboard() {
             <div className="view-head">Volatility</div>
             <div className="view-sub">Repricing intensity (primary) & outcome uncertainty (distribution shape)</div>
             <div className="grid cols-2">
-              <Panel title="Volatility Flow + Outcome Uncertainty" html={P.renderVolDetail(meta)} />
+              <Panel title="Volatility Flow + Outcome Uncertainty" tag="fitted distribution · v2" html={P.renderVolDetail(ad.sentimentV2, meta)} />
               <Panel title="Tail Risk · Downside Ladder" html={P.renderTail(ad.tail)} />
             </div>
           </section>

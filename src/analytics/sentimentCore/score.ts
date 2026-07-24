@@ -44,7 +44,21 @@ export interface SentimentCoreOutput {
   deribit_divergence: number | null;
   dislocations: Dislocation[];
   changes: SentimentChanges;
+  // The fitted two-regime mixture θ + derived readouts, so the UI can draw the
+  // implied-distribution curve every scalar above is a reading off. Null with no fit.
+  distribution: FittedDistribution | null;
   ts: string;
+}
+
+/** Everything the dashboard needs to render the implied-distribution curve. */
+export interface FittedDistribution {
+  mu1: number;
+  sigma1: number;
+  mu2: number;
+  sigma2: number;
+  lambda: number;
+  median: number; // price at F(K)=0.5
+  sigma_mix: number; // std of ln(S_T)
 }
 
 /** score = tanh(A·bias + B·momentum_z); also returns the pre-tanh linear value. */
@@ -156,6 +170,7 @@ export function assembleBucketOutput(input: AssembleInput): SentimentCoreOutput 
       deribit_divergence: null,
       dislocations: [],
       changes: { '1h': null, '4h': null, '24h': null, trend_strength: 0 },
+      distribution: null,
       ts,
     };
   }
@@ -185,6 +200,15 @@ export function assembleBucketOutput(input: AssembleInput): SentimentCoreOutput 
     deribit_divergence: fit.deribitDivergence,
     dislocations: fit.dislocations,
     changes,
+    distribution: {
+      mu1: fit.params.mu1,
+      sigma1: fit.params.sigma1,
+      mu2: fit.params.mu2,
+      sigma2: fit.params.sigma2,
+      lambda: fit.params.lambda,
+      median: fit.medianF,
+      sigma_mix: fit.sigmaMix,
+    },
     ts,
   };
 }

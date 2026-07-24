@@ -27,6 +27,7 @@ import {
   resolvedSamplesFromRows,
   type MarketRow,
 } from '../../analytics/sentimentCore/liveFeed.js';
+import { captureModelFits, captureLevelEvals } from './modelHealth.service.js';
 
 const STATE_KEY = 'sentcore:state';
 const OUT_TTL_SEC = 600;
@@ -54,6 +55,7 @@ export interface SentimentCoreSnapshot {
   buckets: SentimentCoreOutput[];
   volatility: VolatilityOutput[]; // per-bucket volatility (Flow + Uncertainty)
   levels: LevelsOutput[]; // per-bucket support/resistance
+  spot: number | null; // spot anchor for the implied-distribution curve (x-axis + markers)
   legacy_flow: number | null; // classic engine's Flow score, for parallel comparison (temporary)
   ts: string;
   source: 'live-degraded';
@@ -174,11 +176,14 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
         buckets: res.outputs,
         volatility: res.volatility,
         levels: res.levels,
+        spot: res.spot,
         legacy_flow: await legacyFlow(asset),
         ts: new Date(nowMs).toISOString(),
         source: 'live-degraded',
       };
       await redis.set(outKey(asset), JSON.stringify(snapshot), 'EX', OUT_TTL_SEC);
+      // Durably capture each fit + declared levels for the live monitor (non-fatal).
+      try { await captureModelFits(snapshot, nowMs); await captureLevelEvals(snapshot, nowMs); } catch (err) { logger.warn({ err, asset }, 'model-health capture failed'); }
       processed += 1;
     } catch (err) {
       logger.error({ err, asset }, 'sentiment-core: asset cycle failed');
@@ -221,5 +226,5 @@ async function computeReadOnly(asset: string): Promise<SentimentCoreSnapshot | n
   const { spotReader, volReader, realizedVolReader } = buildReaders(spotByAsset, ticksByAsset);
   const rawMarkets = marketRowsToRaw(rows as MarketRow[], spot, nowMs);
   const res = runAsset({ asset, rawMarkets, nowMs, spotReader, volReader, realizedVolReader, state: emptyState() });
-  return { asset, headline: res.headline, buckets: res.outputs, volatility: res.volatility, levels: res.levels, legacy_flow: await legacyFlow(asset), ts: new Date(nowMs).toISOString(), source: 'live-degraded' };
+  return { asset, headline: res.headline, buckets: res.outputs, volatility: res.volatility, levels: res.levels, spot: res.spot, legacy_flow: await legacyFlow(asset), ts: new Date(nowMs).toISOString(), source: 'live-degraded' };
 }

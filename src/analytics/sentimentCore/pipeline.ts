@@ -39,6 +39,7 @@ export interface RunAssetResult {
   headline: SentimentCoreOutput | null;
   volatility: VolatilityOutput[]; // one per bucket (never omitted)
   levels: LevelsOutput[]; // support/resistance, one per bucket (stateless)
+  spot: number | null; // spot used for this cycle (x-axis anchor for the distribution curve)
   state: SentimentCoreState; // advanced (persist this)
 }
 
@@ -63,7 +64,7 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
 
   // Without spot we cannot classify strikes; return empty buckets, state untouched.
   if (spot == null || spot <= 0) {
-    return { outputs: emptyOutputs(asset, nowMs), headline: null, volatility: [], levels: [], state: input.state };
+    return { outputs: emptyOutputs(asset, nowMs), headline: null, volatility: [], levels: [], spot: null, state: input.state };
   }
 
   // Module 1 → 3: constraints, debiased.
@@ -185,7 +186,7 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
     assets: { ...input.state.assets, [asset]: nextAssetState },
   };
 
-  return { outputs, headline: pickHeadline(outputs), volatility, levels, state };
+  return { outputs, headline: pickHeadline(outputs), volatility, levels, spot, state };
 }
 
 function emptyOutputs(asset: string, nowMs: number): SentimentCoreOutput[] {
@@ -207,6 +208,7 @@ function emptyOutputs(asset: string, nowMs: number): SentimentCoreOutput[] {
     deribit_divergence: null,
     dislocations: [],
     changes: { '1h': null, '4h': null, '24h': null, trend_strength: 0 },
+    distribution: null,
     ts: new Date(nowMs).toISOString(),
   }));
 }

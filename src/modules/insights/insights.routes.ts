@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { AssetParam } from '../../api/shared.schema.js';
 import * as service from './insights.service.js';
 import { getSentimentCore } from './sentimentCore.service.js';
+import { getModelHealth, getLevelHoldRates } from './modelHealth.service.js';
 
 const HorizonQuery = z.object({ horizon: z.string().optional() });
 
@@ -47,6 +48,11 @@ export async function insightsRoutes(app: FastifyInstance): Promise<void> {
   // Experimental: distribution-fitted sentiment core (runs on degraded live data,
   // alongside the classic engine — not yet the source of truth).
   assetRoute('/assets/:asset/sentiment-v2', 'Distribution-fitted sentiment (experimental) — per-bucket fit, drift/skew, spot-residual momentum', getSentimentCore);
+  // Live model-correctness monitor: PIT + 50/90 interval coverage per bucket, scored
+  // against realized outcomes (the live version of the offline calibration backtest).
+  assetRoute('/assets/:asset/model-health', 'Live PIT + interval-coverage of the fitted distribution vs realized outcomes', getModelHealth);
+  // Live support/resistance hold-rate: did declared levels actually hold, per tier?
+  assetRoute('/assets/:asset/level-health', 'Live S/R hold-rate per tier vs the declared certainty', getLevelHoldRates);
   // ── Pro ──
   assetRoute('/assets/:asset/distribution-shift', 'How the implied expected price is shifting over time', service.getDistributionShift, 'PRO');
   assetRoute('/assets/:asset/cliffs', 'Support/resistance cliffs in the strike probability curve', service.getCliffs, 'PRO');

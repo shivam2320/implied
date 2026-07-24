@@ -7,30 +7,48 @@ const EMPTY = '<div class="empty">No data yet</div>';
 // Colour helper for a bullish/bearish label.
 const leanColor = (l: any) => (sigClass(l) === 'up' ? 'green' : sigClass(l) === 'down' ? 'red' : '');
 
-export function renderSnapshotChips(a: string, d: any, ds?: any, dsm?: any): string {
+// The v2 (fitted-distribution) volatility for the headline bucket — the SINGLE flow
+// source, so the snapshot strip and the Flow panel never disagree (Part 0 / item 2).
+// Returns null when v2 hasn't produced a bucket yet → callers fall back to classic.
+function v2Flow(v2: any): { score: number; label: string; state: string } | null {
+  const vols = v2?.volatility;
+  if (!Array.isArray(vols)) return null;
+  const hb = v2?.headline?.bucket;
+  const p = vols.find((b: any) => b.bucket === hb && b.flow_score != null) ?? vols.find((b: any) => b.flow_score != null);
+  return p ? { score: p.flow_score, label: p.flow_label, state: p.flow_state } : null;
+}
+const flowStateColor = (st: string) => (st === 'Expansion' ? 'gold' : st === 'Compression' ? 'blue' : 'green');
+
+export function renderSnapshotChips(a: string, d: any, ds?: any, dsm?: any, v2?: any): string {
   if (!d) return '<span class="chip muted">no data — run the worker</span>';
-  const volC = d.volatility.regime === 'HIGH' || d.volatility.regime === 'EXTREME' ? 'red' : d.volatility.signal === 'EXPANSION' ? 'gold' : 'green';
+  // Volatility from the v2 flow engine (same source as the Flow panel); classic only as fallback.
+  const vf = v2Flow(v2);
+  const volC = vf ? flowStateColor(vf.state) : d.volatility.regime === 'HIGH' || d.volatility.regime === 'EXTREME' ? 'red' : d.volatility.signal === 'EXPANSION' ? 'gold' : 'green';
+  const volTxt = vf ? `${hz(vf.label)}${vf.state !== 'Stable' ? ' · ' + vf.state : ''}` : `${hz(d.volatility.regime)}${d.volatility.signal && d.volatility.signal !== 'STABLE' ? ' · ' + hz(d.volatility.signal) : ''}`;
   // Overview leads with the daily-timeframe sentiment (falls back to overall).
   const sLabel = ds ? ds.sentimentLabel : d.sentiment.label, sTag = ds ? 'daily' : 'overall';
   const smLean = dsm ? dsm.lean : null;
   return (
     `<span class="chip">Sentiment (${sTag}): <b class="${leanColor(sLabel) || 'muted'}">${hz(sLabel)}</b></span>` +
     `<span class="chip">Smart money (daily): <b class="${smLean ? leanColor(smLean) || 'muted' : 'muted'}">${smLean ? hz(smLean) : '—'}</b></span>` +
-    `<span class="chip">Volatility: <b class="${volC}">${hz(d.volatility.regime)}</b>${d.volatility.signal && d.volatility.signal !== 'STABLE' ? ' · ' + hz(d.volatility.signal) : ''}</span>` +
+    `<span class="chip">Volatility flow: <b class="${volC}">${volTxt}</b></span>` +
     `<span class="chip">Spot: <b class="mono">${usd(d.spot_reference)}</b></span>` +
     `<span class="chip muted">horizon ${d.horizon} · ${d.market_count} markets</span>`
   );
 }
 
-export function renderSnapshotStats(d: any, ds?: any, dsm?: any): string {
+export function renderSnapshotStats(d: any, ds?: any, dsm?: any, v2?: any): string {
   if (!d) return '';
-  const volC = d.volatility.regime === 'HIGH' || d.volatility.regime === 'EXTREME' ? 'red' : d.volatility.signal === 'EXPANSION' ? 'gold' : 'green';
+  const vf = v2Flow(v2);
+  const volC = vf ? flowStateColor(vf.state) : d.volatility.regime === 'HIGH' || d.volatility.regime === 'EXTREME' ? 'red' : d.volatility.signal === 'EXPANSION' ? 'gold' : 'green';
+  const volVal = vf ? num(vf.score, 0) + ' / 100' : num(d.volatility.score, 0) + ' / 100';
+  const volSub = vf ? hz(vf.label) + (vf.state !== 'Stable' ? ' · ' + vf.state : '') + ' · fitted' : hz(d.volatility.regime) + (d.volatility.signal && d.volatility.signal !== 'STABLE' ? ' · ' + hz(d.volatility.signal) : '');
   const sLabel = ds ? ds.sentimentLabel : d.sentiment.label, sScore = ds ? ds.score : d.sentiment.score, sTag = ds ? 'daily' : 'overall';
   const stat = (k: string, v: string, s: string, c = '') => `<div class="stat"><div class="k">${k}</div><div class="v ${c}">${v}</div><div class="s">${s || ''}</div></div>`;
   return (
     stat('Sentiment · ' + sTag, num(sScore), hz(sLabel), leanColor(sLabel)) +
     stat('Smart money · daily', dsm ? hz(dsm.lean) : '—', dsm ? 'lean ' + num(dsm.smartMoneySentiment) : 'insufficient', dsm ? leanColor(dsm.lean) : '') +
-    stat('Volatility (flow)', num(d.volatility.score, 0) + ' / 100', hz(d.volatility.regime) + (d.volatility.signal && d.volatility.signal !== 'STABLE' ? ' · ' + hz(d.volatility.signal) : ''), volC) +
+    stat('Volatility (flow)', volVal, volSub, volC) +
     stat('Confidence', num(d.confidence_score, 0) + ' / 100', 'read reliability') +
     stat('Tail risk', num(d.tail_risk_score, 0) + ' / 100', 'crash-risk score', d.tail_risk_score > 50 ? 'red' : '')
   );
@@ -60,7 +78,8 @@ export function renderSentimentDetail(d: any): string {
   const c = sigClass(s.label) === 'up' ? 'green' : sigClass(s.label) === 'down' ? 'red' : 'gold';
   const chg = (v: any) => (v == null ? '—' : `<span class="${cls(v)}">${(v >= 0 ? '+' : '') + num(v, 3)}</span>`);
   return (
-    `<div style="font-size:26px;font-weight:800" class="${c}">${hz(s.label)} <span class="sticker">score ${num(s.score)}</span></div>
+    `<div style="font-size:26px;font-weight:800" class="${c}">${hz(s.label)} <span class="sticker">Headline · score ${num(s.score)}</span></div>
+     <div class="sticker muted" style="margin-top:4px">Headline = blended across all expiries. Per-horizon values (e.g. Daily) are in <b>Sentiment by Timeframe</b> and can differ from the headline.</div>
      <div class="scalerow" style="margin-top:10px"><div class="lbl">Trend strength</div><div class="track"><span style="width:${(s.trend_strength || 0) * 100}%;background:var(--${c})"></span></div><div class="val mono">${num((s.trend_strength || 0) * 100, 0)}</div></div>
      <div class="scalerow"><div class="lbl">Conviction</div><div class="track"><span style="width:${(s.conviction || 0) * 100}%;background:var(--blue)"></span></div><div class="val mono">${num(s.conviction)}</div></div>
      <div class="legend" style="margin-top:10px">
@@ -146,27 +165,44 @@ export function renderSentimentV2(v: any): string {
   return head + table + disTable + divg + src;
 }
 
-export function renderVolDetail(d: any): string {
-  if (!d) return EMPTY;
-  const v = d.volatility, u = d.outcome_uncertainty || {};
+// Volatility (v2) — bound to the fitted-distribution engine's ACTUAL current outputs.
+// The classic ingredients (Density / Drift / Capital) are deprecated and removed:
+// Density merged into repricing intensity, Drift left volatility, Capital became the
+// separate flow_confidence field below. `v2` is the sentiment-core snapshot; `meta`
+// is the classic asset payload, used only as a last-resort fallback header.
+export function renderVolDetail(v2: any, meta?: any): string {
+  const vols = v2?.volatility;
+  const hb = v2?.headline?.bucket;
+  const pick = Array.isArray(vols)
+    ? vols.find((b: any) => b.bucket === hb && b.flow_score != null) ?? vols.find((b: any) => b.flow_score != null)
+    : null;
+  if (!pick) {
+    // v2 engine hasn't produced a fitted bucket yet — show nothing deprecated.
+    const s = meta?.volatility?.score;
+    return `<div class="empty">Flow engine warming up — no fitted volatility yet${s != null ? ` (classic flow ${num(s, 0)}/100)` : ''}</div>`;
+  }
   const sc = (lbl: string, val: string, frac: number, color: string) =>
     `<div class="scalerow"><div class="lbl">${lbl}</div><div class="track"><span style="width:${Math.max(0, Math.min(100, frac * 100))}%;background:var(--${color})"></span></div><div class="val mono">${val}</div></div>`;
-  const volC = v.regime === 'HIGH' || v.regime === 'EXTREME' ? 'red' : v.signal === 'EXPANSION' ? 'gold' : 'green';
+  const stateC = pick.flow_state === 'Expansion' ? 'gold' : pick.flow_state === 'Compression' ? 'blue' : 'green';
+  const uB = pick.uncertainty_band;
+  const uC = uB === 'High' || uB === 'Extreme' ? 'red' : uB === 'Elevated' ? 'gold' : 'purple';
+  const residFrac = pick.repricing_total ? pick.repricing_residual / pick.repricing_total : 0;
+  const ingredients = (pick.active_ingredients || []).map((x: string) => hz(x)).join(' · ') || '—';
   return (
-    `<div style="font-size:26px;font-weight:800" class="${volC}">${num(v.score, 0)}<span class="sticker"> / 100 · ${hz(v.regime)}${v.signal && v.signal !== 'STABLE' ? ' · ' + hz(v.signal) : ''}</span></div>
+    `<div style="font-size:26px;font-weight:800" class="${stateC}">${num(pick.flow_score, 0)}<span class="sticker"> / 100 · ${pick.flow_label ?? '—'} · ${pick.flow_state}${pick.warming_up ? ' · warming up' : ''}</span></div>
+     <div class="sticker muted" style="margin-top:2px">repricing flow · ${pick.bucket} bucket · from fitted distribution</div>
      <div style="margin-top:10px">
-       ${sc('Velocity', num(v.probability_velocity, 2), Math.min(1, (v.probability_velocity || 0) / 0.2), 'gold')}
-       ${sc('Acceleration', num(v.repricing_acceleration, 2), Math.min(1, Math.abs(v.repricing_acceleration || 0) / 0.1), 'gold')}
-       ${sc('Density', num((v.repricing_density || 0) * 100, 0), v.repricing_density || 0, 'blue')}
-       ${sc('Disagreement', num((v.cross_market_disagreement || 0) * 100, 0), v.cross_market_disagreement || 0, 'purple')}
-       ${sc('Drift', num((v.distribution_drift || 0) * 100, 0), v.distribution_drift || 0, 'blue')}
-       ${sc('Capital', num((v.capital_score || 0) * 100, 0), v.capital_score || 0, 'muted')}
+       ${sc('Residual intensity', num(pick.repricing_residual, 4) + ' / ' + num(pick.repricing_total, 4), Math.min(1, residFrac), 'gold')}
+       ${pick.acceleration != null ? sc('Acceleration', num(pick.acceleration, 4), Math.min(1, Math.abs(pick.acceleration) / (Math.abs(pick.repricing_residual) || 0.01)), 'gold') : ''}
+       ${pick.term_disagreement != null ? sc('Term disagreement', num(pick.term_disagreement, 3), Math.min(1, pick.term_disagreement / 0.3), 'purple') : ''}
      </div>
-     <div class="sticker" style="margin:12px 0 4px">OUTCOME UNCERTAINTY — belief dispersion (${hz(u.regime)})</div>
-     ${sc('Score', num((u.score || 0) * 100, 0), u.score || 0, 'purple')}
-     ${sc('Dispersion', num((u.dispersion || 0) * 100, 0), u.dispersion || 0, 'muted')}
-     ${sc('Entropy', num((u.entropy || 0) * 100, 0), u.entropy || 0, 'muted')}
-     ${sc('Indecision', num((u.directional_indecision || 0) * 100, 0), u.directional_indecision || 0, 'muted')}`
+     <div class="sticker" style="margin:12px 0 4px">OUTCOME UNCERTAINTY — implied width vs options (σ<sub>mix</sub> / σ<sub>ref</sub>√τ)</div>
+     ${pick.uncertainty != null
+       ? sc('Uncertainty', num(pick.uncertainty, 2) + (uB ? ' · ' + uB : ''), Math.min(1, (pick.uncertainty || 0) / 2.2), uC)
+       : '<div class="muted">no fit for this bucket</div>'}
+     ${pick.options_divergence != null ? `<div class="sticker" style="margin-top:6px">Options divergence <b class="mono ${cls(pick.options_divergence)}">${num(pick.options_divergence, 3)}</b> · PM churn − options</div>` : ''}
+     <div class="sticker" style="margin-top:8px">Flow confidence <b class="mono">${num(pick.flow_confidence, 2)}</b> · capital / participation — <span class="muted">separate from the score, not an ingredient</span></div>
+     <div class="legend" style="margin-top:6px"><span class="muted">active ingredients: ${ingredients}</span></div>`
   );
 }
 
@@ -228,7 +264,8 @@ export function renderPositioning(p: any): string {
       <span><i style="background:var(--green)"></i>Bullish ${num(p.bullish, 1)}%</span>
       <span><i style="background:var(--muted)"></i>Neutral ${num(p.neutral, 1)}%</span>
       <span><i style="background:var(--red)"></i>Bearish ${num(p.bearish, 1)}%</span></div>
-    <div class="sticker" style="margin-top:8px">${p.marketCount} directional markets · volume-weighted</div>`;
+    <div class="sticker" style="margin-top:8px">${p.marketCount} directional markets · volume-weighted</div>
+    <div class="sticker muted" style="margin-top:4px">Volume-weighted crowd count; headline sentiment is distribution-weighted — the two diverge when many small bearish bets offset fewer large bullish ones.</div>`;
 }
 
 export function renderSmart(s: any): string {

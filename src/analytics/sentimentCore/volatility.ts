@@ -35,6 +35,8 @@ export interface VolatilityOutput {
   active_ingredients: string[];
   repricing_total: number; // raw |Δlogit|/hr aggregate (reference)
   repricing_residual: number; // spot-de-noised |resid|/hr aggregate (drives the score)
+  acceleration: number | null; // fast−slow EWMA of residual intensity (null until both EWMAs seeded)
+  term_disagreement: number | null; // up/down term-structure spread (null when < min expiries — hide, don't zero)
   uncertainty: number | null; // σ_mix / (σ_ref·√τ)
   uncertainty_band: UncertaintyBand | null;
   options_divergence: number | null;
@@ -439,6 +441,8 @@ export function computeBucketVolatility(input: ComputeVolInput): { output: Volat
     active_ingredients: activeIngredients,
     repricing_total: rep.repricingTotal,
     repricing_residual: rep.repricingResidual,
+    acceleration: acceleration == null ? null : Math.round(acceleration * 1e6) / 1e6,
+    term_disagreement: termDis == null ? null : Math.round(termDis * 1000) / 1000,
     uncertainty: unc ? Math.round(unc.value * 1000) / 1000 : null,
     uncertainty_band: unc ? unc.band : null,
     options_divergence: divergence == null ? null : Math.round(divergence * 1000) / 1000,

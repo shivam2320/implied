@@ -387,6 +387,67 @@ model DistributionSnapshot {
   @@index([asset, horizon, capturedAt])
 }
 
+// Model-correctness capture. Every fit, per (asset, bucket), we log the fitted
+// distribution + its predicted quantile bands at fire time; once the horizon
+// elapses the realized price is filled in and PIT / interval coverage computed.
+// Aggregating these live reproduces the offline PIT + coverage backtest, so we can
+// tell whether the distribution is still matching reality (drift detection).
+model ModelFitEval {
+  id         String   @id @default(cuid())
+  asset      String
+  bucket     String   // daily | weekly | monthly | longer
+
+  spot       Float
+  median     Float
+  // Fitted mixture θ (μ1,σ1,μ2,σ2,λ) — enough to recompute F/quantiles exactly.
+  params     Json
+  fitRmse    Float?
+  coverage   Float?   // strike-balance guard at fire time
+  // Directional sentiment at fire time — scored for a hit-rate (bullish → up) later.
+  sentimentScore Float?
+  sentimentLabel String?
+  // Predicted bands at fire time (from the fitted CDF).
+  p05        Float
+  p25        Float
+  p75        Float
+  p95        Float
+  firedAt    DateTime @default(now())
+  expiresAt  DateTime // when the realized terminal price is known
+
+  // Filled by the scoring job once expiresAt has passed.
+  realized     Float?   // terminal spot at expiry
+  pit          Float?   // F_model(realized) — uniform ⇒ calibrated
+  in50         Boolean? // realized ∈ [p25,p75]
+  in90         Boolean? // realized ∈ [p05,p95]
+  evaluated    Boolean  @default(false)
+
+  @@index([asset, bucket, firedAt])
+  @@index([evaluated, expiresAt])
+}
+
+// Support/resistance hold-rate capture. Each declared key level is logged with its
+// tier + certainty; once expiry passes we check whether price held the declared side
+// (support: finished ≥ price · resistance: finished ≤ price). Aggregating gives the
+// realized hold-rate per tier — do "strong" levels (declared ~0.90) actually hold 90%?
+model ModelLevelEval {
+  id        String   @id @default(cuid())
+  asset     String
+  bucket    String
+  side      String   // SUPPORT | RESISTANCE
+  tier      String   // decent | strong | very_strong
+  price     Float
+  certainty Float     // declared probability the level holds
+  firedAt   DateTime @default(now())
+  expiresAt DateTime
+
+  realized  Float?
+  held      Boolean?  // did price finish on the declared side?
+  evaluated Boolean  @default(false)
+
+  @@index([asset, bucket, firedAt])
+  @@index([evaluated, expiresAt])
+}
+
 // Records every signal at fire time + the asset's forward return, so signal
 // quality (hit rate, average return) can be measured empirically over time.
 model SignalOutcome {

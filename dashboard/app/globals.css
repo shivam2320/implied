@@ -2,7 +2,7 @@
 :root{
   --bg:#000000; --side:#000000; --panel:#0c0d0f; --panel2:#141518; --line:rgba(255,255,255,.07);
   --text:#e9eaec; --muted:#6e727b; --green:#3fe08f; --red:#f6465d;
-  --gold:#f0b90b; --blue:#3b9dff; --purple:#a78bfa;
+  --gold:#f0b90b; --blue:#3b9dff; --purple:#a78bfa; --teal:#2dd4bf;
 }
 *{box-sizing:border-box}
 html,body{padding:0;margin:0}
