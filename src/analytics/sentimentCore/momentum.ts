@@ -21,8 +21,20 @@ const MIN_MS = 60_000;
 const DAY_MS = 86_400_000;
 
 /**
+ * Near-expiry steepness correction, f(τ) = 1 − a·exp(−τ/b). Bump-and-reprice is
+ * measurably too steep close to expiry; f scales delta down there and tends to 1 far
+ * out, so long-horizon deltas are untouched. `a = 0` disables it exactly.
+ */
+function tauCorrection(tauHours: number, cfg: SentimentCoreConfig): number {
+  const { a, bHours } = cfg.momentum.deltaTauCorrection;
+  if (a <= 0) return 1;
+  return 1 - a * Math.exp(-Math.max(tauHours, 0) / bHours);
+}
+
+/**
  * Bump-and-reprice delta: sensitivity of the market's native quote to spot, under
- * a sticky-moneyness bump (shift both μ's by ln(1±bump)). Units: probability per $.
+ * a sticky-moneyness bump (shift both μ's by ln(1±bump)), scaled by the near-expiry
+ * correction. Units: probability per $.
  */
 export function marketDelta(
   c: MarketConstraint,
@@ -36,7 +48,7 @@ export function marketDelta(
   const shift = (d: number): MixtureParams => ({ ...params, mu1: params.mu1 + d, mu2: params.mu2 + d });
   const qUp = modelQuote(c, shift(up));
   const qDown = modelQuote(c, shift(down));
-  return (qUp - qDown) / (2 * bump * spot);
+  return ((qUp - qDown) / (2 * bump * spot)) * tauCorrection(c.tauHours, cfg);
 }
 
 /**
@@ -56,7 +68,7 @@ export function marketDeltaLogit(
   const shift = (d: number): MixtureParams => ({ ...params, mu1: params.mu1 + d, mu2: params.mu2 + d });
   const lUp = logit(clamp(modelQuote(c, shift(Math.log(1 + bump))), eps, 1 - eps));
   const lDown = logit(clamp(modelQuote(c, shift(Math.log(1 - bump))), eps, 1 - eps));
-  return (lUp - lDown) / (2 * bump * spot);
+  return ((lUp - lDown) / (2 * bump * spot)) * tauCorrection(c.tauHours, cfg);
 }
 
 /** One market's data for a single bar. */

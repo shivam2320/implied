@@ -80,6 +80,10 @@ export interface SentimentCoreConfig {
     accelFastMin: number; // fast EWMA halflife for acceleration
     accelSlowMin: number; // slow EWMA halflife for acceleration
     barMinutes: number; // cadence of the residual bars
+    deltaTauCorrection: {
+      a: number; // max fractional reduction at expiry; a = 0 disables the correction
+      bHours: number; // decay scale in hours
+    };
   };
   score: {
     A: number; // score = tanh(A·bias + B·momentum_z)
@@ -199,6 +203,13 @@ export const defaultSentimentCoreConfig: SentimentCoreConfig = {
     accelFastMin: 90,
     accelSlowMin: 480,
     barMinutes: 5,
+    // Near-expiry delta correction. Bump-and-reprice is measurably too steep close to
+    // expiry: the real price→odds slope divided by curve delta is ~0.71 inside 6h but
+    // ~0.99 beyond a day. delta is multiplied by 1 − a·exp(−tauHours/bHours), which is
+    // ~1 far from expiry so long-horizon deltas are left alone. Fitted on Sep 2025–Apr
+    // 2026 and validated on held-out May–Jul 2026 (near-expiry ratio 0.737 → 0.916, far
+    // horizon unchanged to within 0.007). Set a = 0 to disable. See research/.
+    deltaTauCorrection: { a: 0.2364, bHours: 10.13 },
   },
   score: {
     A: 1.0,
