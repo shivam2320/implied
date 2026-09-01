@@ -7,6 +7,7 @@ dist/
 coverage/
 .prisma/
 *.test.*
+!test/dashboardContract.test.ts
 *.md
 !KAMAL.md
 !SHIP_NOTES.md

@@ -4,7 +4,7 @@ import { logger } from '../lib/logger.js';
 /**
  * Reference spot-price client.
  *
- * Backs the divergence engine and expected-move calculations with real prices.
+ * Backs distribution anchors, realized evaluation and spot context with prices.
  * Defaults to Coinbase's public spot endpoint (no API key, USD pairs):
  *   GET https://api.coinbase.com/v2/prices/{ASSET}-USD/spot → { data: { amount } }
  *

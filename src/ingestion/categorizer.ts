@@ -51,9 +51,34 @@ export interface Classification {
   structure: MarketStructure;
 }
 
+/** Infer the exact measurement duration of an Up/Down contract. */
+export function inferUpDownWindowMinutes(text: string): number {
+  const lower = text.toLowerCase();
+  const range = lower.match(
+    /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*[-–—]\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i,
+  );
+  if (range) {
+    const toMinutes = (hourRaw: string, minuteRaw: string | undefined, meridiem: string): number => {
+      let hour = Number(hourRaw) % 12;
+      if (meridiem.toLowerCase() === 'pm') hour += 12;
+      return hour * 60 + Number(minuteRaw ?? 0);
+    };
+    const start = toMinutes(range[1]!, range[2], range[3]!);
+    const end = toMinutes(range[4]!, range[5], range[6]!);
+    const duration = (end - start + 24 * 60) % (24 * 60);
+    if (duration > 0) return duration;
+  }
+  const explicit = lower.match(/\b(5|15|30|60)\s*(?:min|minute)s?\b/);
+  if (explicit) return Number(explicit[1]);
+  if (/\b(?:1\s*)?(?:hour|hourly)\b|next hour/.test(lower)) return 60;
+  if (/\bweek|weekly\b/.test(lower)) return 7 * 24 * 60;
+  return 24 * 60;
+}
+
 export function classifyMarket(title: string, question?: string | null): Classification {
   const text = `${title} ${question ?? ''}`.trim();
   const lower = text.toLowerCase();
+  const titleLower = title.toLowerCase();
   const asset = detectAsset(text);
 
   // ─── Event / macro / regulation / politics (no price structure) ───────────
@@ -92,26 +117,29 @@ export function classifyMarket(title: string, question?: string | null): Classif
   // Up/Down: "up or down", "higher/lower", hourly/daily directional (no strike).
   if (asset && /(up or down|higher or lower|\bup\b|\bdown\b)/.test(lower)) {
     const direction: 'up' | 'down' = /\bdown\b/.test(lower) && !/up or down/.test(lower) ? 'down' : 'up';
-    const windowHours = /hour|hourly|next hour/.test(lower)
-      ? 1
-      : /week|weekly/.test(lower)
-        ? 168
-        : 24;
+    const windowMinutes = inferUpDownWindowMinutes(text);
+    const windowHours = windowMinutes / 60;
     return {
       category: 'CRYPTO_PRICE',
       marketType: 'UP_DOWN',
       asset,
-      structure: { kind: 'UP_DOWN', direction, windowHours },
+      structure: { kind: 'UP_DOWN', direction, windowHours, windowMinutes },
     };
   }
 
-  // Hit / threshold markets. Polymarket crypto markets are overwhelmingly of
-  // this shape, in two directions:
-  //   • upside   — "hit/reach/above $X"      ⇒ P(price ≥ strike)  (gte)
-  //   • downside — "dip/fall/drop to $X"      ⇒ P(price ≤ strike)  (lte)
+  // Threshold markets retain whether YES means the terminal price is beyond K
+  // or the path touches K at any point. Touch and terminal odds are not binary
+  // complements and must not share the same probability semantics.
   // Checked BEFORE range so a date range in the title (e.g. "June 22-28") can't
   // be mistaken for a price range — the explicit "$X" strike wins.
   if (asset) {
+    // "Which level hits first?" is a competing-barrier contract, not a binary
+    // probability of touching either one. Keep it out until it has a dedicated
+    // joint first-passage model.
+    const allDollarStrikes = [...lower.matchAll(new RegExp(DOLLAR_MONEY, 'gi'))];
+    if (/\bfirst\b/.test(lower) && allDollarStrikes.length >= 2) {
+      return { category: 'CRYPTO_PRICE', marketType: 'EVENT', asset, structure: { kind: 'EVENT', event: 'competing-barriers' } };
+    }
     const upside = lower.match(
       new RegExp(
         `(?:hit|reach|above|over|exceed|surpass|cross|climb|rise|top|all[- ]time high)\\w*\\s+(?:to\\s+|of\\s+)?${MONEY}`,
@@ -124,13 +152,18 @@ export function classifyMarket(title: string, question?: string | null): Classif
 
     const downStrike = downside ? parseMoney(downside[1]!) : null;
     const upStrike = upside ? parseMoney(upside[1]!) : null;
+    // Contract semantics come from the question. Resolution rules often explain
+    // a reach event with words such as "above", which must not reclassify it as
+    // a terminal close constraint.
+    const downBasis: 'terminal' | 'touch' = /\b(below|under)\b/.test(titleLower) ? 'terminal' : 'touch';
+    const upBasis: 'terminal' | 'touch' = /\b(above|over)\b/.test(titleLower) ? 'terminal' : 'touch';
 
     if (downStrike != null) {
       return {
         category: 'CRYPTO_PRICE',
         marketType: 'HIT_PRICE',
         asset,
-        structure: { kind: 'HIT_PRICE', strike: downStrike, comparator: 'lte' },
+        structure: { kind: 'HIT_PRICE', strike: downStrike, comparator: 'lte', basis: downBasis },
       };
     }
     if (upStrike != null) {
@@ -138,7 +171,7 @@ export function classifyMarket(title: string, question?: string | null): Classif
         category: 'CRYPTO_PRICE',
         marketType: 'HIT_PRICE',
         asset,
-        structure: { kind: 'HIT_PRICE', strike: upStrike, comparator: 'gte' },
+        structure: { kind: 'HIT_PRICE', strike: upStrike, comparator: 'gte', basis: upBasis },
       };
     }
   }

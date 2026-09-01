@@ -1,16 +1,14 @@
 /**
  * Live data adapter — maps what the existing ingestion actually stores onto the
- * sentiment-core pipeline's inputs, degrading gracefully where the richer data the
- * engine would prefer isn't available yet.
+ * sentiment-core pipeline's inputs. Missing executable market data is excluded;
+ * the canonical fitter never manufactures a book.
  *
  * Degradations (documented so they can be upgraded later):
- *   • No L2 order book → we synthesize a tight book around the stored YES prob
- *     (`rawProbability`); depth is proxied by `liquidityUsd`, open interest by
- *     `volumeUsd`, and book-age by `lastIngestedAt`.
- *   • No session-open price for UP_DOWN markets → we approximate S_open with the
- *     current spot (so the market reads as "prob. of finishing above spot").
- *   • No stored "24h-before-resolution" price for the favorite-longshot map → we
- *     proxy it with the last known `rawProbability`.
+ *   • YES-token best bid/ask and depth within one cent come from the live CLOB.
+ *   • UP_DOWN markets are accepted only with their contract's official,
+ *     persisted reference/open price; unsupported resolution feeds are excluded.
+ *   • Favorite-longshot calibration accepts only an immutable snapshot captured
+ *     at or before the fixed 24h pre-resolution cutoff.
  *
  * All functions here are pure (no DB/Redis), so they're unit-testable; the service
  * layer supplies the rows/ticks.
@@ -19,9 +17,6 @@ import type { RawMarket } from './sources.js';
 import type { YieldSample, ResolvedSample } from './debias.js';
 
 const YEAR_MS = 365.25 * 24 * 3_600_000;
-// Half-width of the synthetic book we place around the stored mid (prob units).
-const SYNTH_HALF_SPREAD = 0.005;
-
 function clamp01(x: number): number {
   return Math.min(1, Math.max(0, x));
 }
@@ -35,32 +30,58 @@ export interface MarketRow {
   rawProbability: number | null;
   volumeUsd: number;
   liquidityUsd: number;
+  bestBid: number | null;
+  bestAsk: number | null;
+  depthWithin1cUsd: number | null;
+  bookUpdatedAt: Date | null;
+  observationStartedAt?: Date | null;
+  referencePrice?: number | null;
+  referenceSource?: string | null;
+  referenceWindowSeconds?: number | null;
+  referenceObservedAt?: Date | null;
+  barrierState?: string | null;
+  barrierCheckedThrough?: Date | null;
+  barrierExtremePrice?: number | null;
+  barrierHitAt?: Date | null;
   expiresAt: Date | null;
   lastIngestedAt: Date;
   resolvedOutcome?: string | null;
+  createdAt?: Date;
+  calibrationProbability?: number | null;
+  calibrationCapturedAt?: Date | null;
+  calibrationTargetAt?: Date | null;
 }
 
 /**
  * Map one Market row to a pipeline `RawMarket`. Returns null when the row lacks a
- * price or expiry (unusable). `spot` supplies the UP_DOWN session-open proxy.
+ * complete two-sided CLOB quote, measured depth or expiry (unusable).
  */
-export function marketRowToRaw(row: MarketRow, spot: number, _nowMs?: number): RawMarket | null {
-  if (row.rawProbability == null || row.expiresAt == null) return null;
-  const p = clamp01(row.rawProbability);
-  const bestBid = clamp01(p - SYNTH_HALF_SPREAD);
-  const bestAsk = clamp01(p + SYNTH_HALF_SPREAD);
+export function marketRowToRaw(row: MarketRow, _spot: number, _nowMs?: number): RawMarket | null {
+  if (row.expiresAt == null || row.bestBid == null || row.bestAsk == null ||
+      row.depthWithin1cUsd == null || row.bookUpdatedAt == null) return null;
+  if (!(row.bestBid > 0 && row.bestAsk < 1 && row.bestBid < row.bestAsk && row.depthWithin1cUsd > 0)) return null;
   return {
     marketId: row.id,
     title: row.title,
     description: row.description ?? null,
     expiryMs: row.expiresAt.getTime(),
-    sessionOpenPrice: row.marketType === 'UP_DOWN' ? spot : null,
+    sessionOpenPrice:
+      row.marketType === 'UP_DOWN' && row.referencePrice != null &&
+      (row.referenceSource === 'binance_candle_open' || row.referenceSource === 'binance_1m_candle_close' ||
+        row.referenceSource === 'polymarket_rtds_chainlink_twap')
+        ? row.referencePrice
+        : null,
+    barrierState: row.barrierState === 'verified_not_hit' || row.barrierState === 'hit' ? row.barrierState : null,
+    barrierCheckedThroughMs: row.barrierCheckedThrough?.getTime() ?? null,
+    referenceSource: row.referenceSource ?? null,
+    referenceObservedAtMs: row.referenceObservedAt?.getTime() ?? null,
     book: {
-      bestBid,
-      bestAsk,
-      depthWithin1cUsd: Math.max(0, row.liquidityUsd),
-      lastUpdateMs: row.lastIngestedAt.getTime(),
-      oiUsd: Math.max(0, row.volumeUsd),
+      bestBid: row.bestBid,
+      bestAsk: row.bestAsk,
+      depthWithin1cUsd: row.depthWithin1cUsd,
+      lastUpdateMs: row.bookUpdatedAt.getTime(),
+      // Polymarket volume is turnover, not open interest. Do not relabel it.
+      oiUsd: 0,
     },
   };
 }
@@ -108,18 +129,21 @@ export function yieldSamplesFromRows(rows: MarketRow[], nowMs: number): YieldSam
 }
 
 /**
- * Resolved markets → favorite-longshot samples. Uses the last known prob as a
- * proxy for the 24h-before-resolution price (a documented degradation). Only
- * yes/no-resolvable markets are included.
+ * Resolved markets → leakage-safe favorite-longshot samples. A market without a
+ * snapshot at or before the fixed cutoff is excluded; the terminal quote is
+ * never substituted.
  */
 export function resolvedSamplesFromRows(rows: MarketRow[]): ResolvedSample[] {
   const out: ResolvedSample[] = [];
   for (const r of rows) {
-    if (r.rawProbability == null || !r.resolvedOutcome) continue;
+    if (r.calibrationProbability == null || !r.resolvedOutcome || !r.calibrationCapturedAt || !r.calibrationTargetAt) continue;
+    if (r.calibrationCapturedAt.getTime() > r.calibrationTargetAt.getTime()) continue;
     const o = r.resolvedOutcome.trim().toLowerCase();
     const outcome: 0 | 1 | null = /^yes$|^1$|^true$/.test(o) ? 1 : /^no$|^0$|^false$/.test(o) ? 0 : null;
     if (outcome == null) continue;
-    out.push({ p: clamp01(r.rawProbability), outcome });
+    const terminalAt = r.expiresAt ?? r.calibrationTargetAt;
+    const tauYears = r.createdAt && terminalAt ? Math.max(0, terminalAt.getTime() - r.createdAt.getTime()) / YEAR_MS : undefined;
+    out.push({ p: clamp01(r.calibrationProbability), outcome, tauYears, observedAtMs: r.calibrationCapturedAt.getTime(), resolvedAtMs: terminalAt.getTime() });
   }
   return out;
 }

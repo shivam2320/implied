@@ -22,6 +22,10 @@ export interface RawMarket {
   description?: string | null;
   expiryMs: number; // epoch ms of expiry
   sessionOpenPrice?: number | null; // S_open, required for UP_DOWN markets
+  barrierState?: 'verified_not_hit' | 'hit' | null;
+  barrierCheckedThroughMs?: number | null;
+  referenceSource?: string | null;
+  referenceObservedAtMs?: number | null;
   negRiskGroupId?: string | null; // markets sharing this are jointly constrained
   book: BookSnapshot;
 }

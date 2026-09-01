@@ -51,12 +51,118 @@ function extractYesProbability(raw: RawPolymarketMarket): number | null {
   return Math.min(1, Math.max(0, p));
 }
 
+/** Match the YES outcome to its CLOB token; outcome and token arrays are parallel. */
+function extractYesTokenId(raw: RawPolymarketMarket): string | null {
+  const outcomes = asArray(raw.outcomes);
+  const tokenIds = asArray(raw.clobTokenIds);
+  if (tokenIds.length === 0) return null;
+  const yesIdx = outcomes.findIndex((o) => /^yes$/i.test(o.trim()));
+  const token = tokenIds[yesIdx >= 0 ? yesIdx : 0]?.trim();
+  return token || null;
+}
+
 function slugify(input: string): string {
   return input
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 120);
+}
+
+function resolutionSource(raw: RawPolymarketMarket, structure: NormalizedMarket['structure']): string | null {
+  const rules = `${raw.description ?? ''} ${raw.resolutionSource ?? ''}`;
+  if (/chainlink/i.test(rules)) return 'polymarket_rtds_chainlink_twap';
+  if (/binance/i.test(rules)) {
+    if (structure.kind === 'UP_DOWN') {
+      // Daily legacy contracts compare the Close of two explicitly named
+      // Binance 1m candles. Their baseline is not the open of a 1d candle.
+      if (/close.{0,80}(?:1\s*minute|1m)\s+candle/is.test(rules)) return 'binance_1m_candle_close';
+      return 'binance_candle_open';
+    }
+    if (structure.kind === 'HIT_PRICE' && structure.basis === 'touch') return 'binance_1m_high_low';
+    return 'binance_candle_close';
+  }
+  return null;
+}
+
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+/** Convert a wall-clock time in an IANA zone to UTC without assuming DST. */
+function zonedDateTimeUtc(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): Date {
+  const guess = Date.UTC(year, month, day, hour, minute);
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(guess));
+  const get = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value);
+  const represented = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+  return new Date(guess - (represented - guess));
+}
+
+export function parseBarrierObservationStart(title: string, slug?: string, description?: string, createdAt?: string): Date | null {
+  const explicit = description?.toLowerCase().match(
+    new RegExp(`\\bbetween\\s+(${MONTHS.join('|')})\\s+(\\d{1,2}),?\\s+(20\\d{2}),?\\s+(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?\\b`),
+  );
+  if (explicit) {
+    const month = MONTHS.indexOf(explicit[1]!);
+    const day = Number(explicit[2]);
+    const year = Number(explicit[3]);
+    let hour = Number(explicit[4]);
+    const minute = Number(explicit[5] ?? 0);
+    if (explicit[6]) {
+      hour %= 12;
+      if (explicit[6] === 'pm') hour += 12;
+    }
+    return zonedDateTimeUtc(year, month, day, hour, minute, 'America/New_York');
+  }
+  const monthly = title.toLowerCase().match(new RegExp(`\\bin\\s+(${MONTHS.join('|')})\\b`));
+  const slugYear = slug?.match(/-(20\d{2})(?:-|$)/)?.[1] ?? title.match(/\b(20\d{2})\b/)?.[1];
+  if (monthly && slugYear) {
+    return zonedDateTimeUtc(Number(slugYear), MONTHS.indexOf(monthly[1]!), 1, 0, 0, 'America/New_York');
+  }
+  if (createdAt && (/creation of this market|market's creation|market’s creation/i.test(description ?? '') || /\bby\b/i.test(title))) {
+    const parsed = new Date(createdAt);
+    if (Number.isFinite(parsed.getTime())) return parsed;
+  }
+  const match = title.toLowerCase().match(new RegExp(`\\b(${MONTHS.join('|')})\\s+(\\d{1,2})\\s*[-–—]\\s*\\d{1,2}\\b`));
+  const yearMatch = slug?.match(/-(\d{4})$/) ?? title.match(/\b(20\d{2})\b/);
+  if (!match || !yearMatch) return null;
+  const month = MONTHS.indexOf(match[1]!);
+  const day = Number(match[2]);
+  const year = Number(yearMatch[1]);
+  if (month < 0 || day < 1 || day > 31) return null;
+  return zonedDateTimeUtc(year, month, day, 0, 0, 'America/New_York');
+}
+
+function observationStart(raw: RawPolymarketMarket, expiresAt: Date | null, structure: NormalizedMarket['structure']): Date | null {
+  if (structure.kind === 'HIT_PRICE' && structure.basis === 'touch') {
+    return parseBarrierObservationStart(
+      raw.question ?? '', raw.slug, raw.description,
+      pickEndDate(raw.createdAt, raw.creationDate, raw.startDate, raw.startDateIso) ?? undefined,
+    );
+  }
+  if (structure.kind !== 'UP_DOWN' || expiresAt == null) return null;
+  // Current short-duration crypto slugs end in the interval's UNIX start.
+  const epoch = raw.slug?.match(/-(\d{10})$/)?.[1];
+  if (epoch) {
+    const fromSlug = new Date(Number(epoch) * 1000);
+    if (Number.isFinite(fromSlug.getTime()) && fromSlug < expiresAt) return fromSlug;
+  }
+  const minutes = structure.windowMinutes ?? structure.windowHours * 60;
+  return new Date(expiresAt.getTime() - minutes * 60_000);
+}
+
+function chainlinkWindowSeconds(start: Date | null, structure: NormalizedMarket['structure'], source: string | null): number | null {
+  if (source !== 'polymarket_rtds_chainlink_twap' || start == null || structure.kind !== 'UP_DOWN') return null;
+  const explicit = structure.windowMinutes != null ? structure.windowMinutes : structure.windowHours * 60;
+  // Polymarket's published resolution schedule: 15m/4h moved to 60s on Aug 7;
+  // 5m used 30s Aug 7-13 and 60s from Aug 14 onward.
+  const aug7 = Date.UTC(2026, 7, 7);
+  const aug14 = Date.UTC(2026, 7, 14);
+  if (explicit === 5 && start.getTime() >= aug14) return 60;
+  if (explicit === 5 && start.getTime() >= aug7) return 30;
+  if ((explicit === 15 || explicit === 240) && start.getTime() >= aug7) return 60;
+  return null;
 }
 
 /**
@@ -79,7 +185,10 @@ export function normalizeMarket(raw: RawPolymarketMarket): NormalizedMarket | nu
   // `endDateIso` is often date-only ("2026-06-23"), which would collapse an
   // hourly market ("…10AM ET", real end 14:00Z) to midnight and make it look
   // already-expired. `endDate` usually has the full timestamp.
-  const expiresAt = pickEndDate(raw.endDate, raw.endDateIso);
+  const expiresAtRaw = pickEndDate(raw.endDate, raw.endDateIso);
+  const expiresAt = expiresAtRaw ? new Date(expiresAtRaw) : null;
+  const observationStartedAt = observationStart(raw, expiresAt, structure);
+  const referenceSource = resolutionSource(raw, structure);
 
   const volumeUsd = raw.volumeNum ?? num(raw.volume);
   const liquidityUsd = raw.liquidityNum ?? num(raw.liquidity);
@@ -99,9 +208,21 @@ export function normalizeMarket(raw: RawPolymarketMarket): NormalizedMarket | nu
     rawProbability: probability,
     volumeUsd,
     liquidityUsd,
-    expiresAt: expiresAt ? new Date(expiresAt) : null,
+    clobTokenId: extractYesTokenId(raw),
+    observationStartedAt,
+    referencePrice: null,
+    referenceSource,
+    referenceWindowSeconds: chainlinkWindowSeconds(observationStartedAt, structure, referenceSource),
+    referenceObservedAt: null,
+    barrierState: null,
+    barrierCheckedThrough: null,
+    barrierExtremePrice: null,
+    barrierHitAt: null,
+    expiresAt,
     bestBid: raw.bestBid ?? null,
     bestAsk: raw.bestAsk ?? null,
+    depthWithin1cUsd: null,
+    bookUpdatedAt: null,
   };
 }
 

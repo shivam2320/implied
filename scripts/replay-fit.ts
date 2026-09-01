@@ -138,7 +138,7 @@ function looMeanAbs(cons: MarketConstraint[], spot: number, sigmaRef: number, wa
     const rest = cons.filter((_, j) => j !== i);
     const fit = fitBucket({ spot, constraints: rest, sigmaRef, warmStart: warm, cfg: CFG });
     if (!fit) continue;
-    errs.push(Math.abs(modelQuote(held, fit.params) - held.pDebiased));
+    errs.push(Math.abs(modelQuote(held, fit.params, spot) - held.pDebiased));
   }
   return errs.length ? errs.reduce((a, x) => a + x, 0) / errs.length : null;
 }

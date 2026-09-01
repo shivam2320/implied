@@ -22,7 +22,21 @@ export function erf(x: number): number {
 
 /** Standard normal CDF Φ(x). */
 export function normalCdf(x: number): number {
+  // erf loses all meaningful precision in the far lower tail through cancellation
+  // (1 + erf(x))/2. A Mills-ratio expansion preserves representable probabilities.
+  if (x < -5) {
+    const a = -x;
+    const z = 1 / (a * a);
+    const mills = 1 - z + 3 * z * z - 15 * z ** 3 + 105 * z ** 4;
+    return (Math.exp(-0.5 * a * a) / Math.sqrt(2 * Math.PI)) * mills / a;
+  }
+  if (x > 5) return 1 - normalCdf(-x);
   return 0.5 * (1 + erf(x / SQRT2));
+}
+
+/** Standard normal survival Φ(−x), evaluated without upper-tail cancellation. */
+export function normalSurvival(x: number): number {
+  return normalCdf(-x);
 }
 
 /** Log-odds. Caller should clamp p away from {0,1} first. */

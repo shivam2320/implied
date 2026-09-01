@@ -4,12 +4,11 @@ import { generateApiKey, sha256 } from '../src/lib/crypto.js';
 import { runIngestionCycle } from '../src/ingestion/ingestion.service.js';
 import { runAllAnalytics } from '../src/analytics/analytics.service.js';
 import { runNarratives } from '../src/analytics/narrative.engine.js';
-import { generateSignals } from '../src/signals/signal.generator.js';
 import { closeRedis } from '../src/lib/redis.js';
 
 /**
  * Seed: provisions a demo institutional API key and warms the database with
- * several ingestion cycles + a full analytics/signal pass, so the API returns
+ * several ingestion cycles plus descriptive analytics, so the API returns
  * meaningful data immediately after `pnpm seed`.
  */
 async function main(): Promise<void> {
@@ -36,14 +35,13 @@ async function main(): Promise<void> {
     await runIngestionCycle();
   }
 
-  // 3. Full analytics + narratives + signals pass.
-  logger.info('computing analytics, narratives and signals...');
-  const bundles = await runAllAnalytics();
+  // 3. Full descriptive analytics + narratives pass.
+  logger.info('computing analytics and narratives...');
+  const assets = await runAllAnalytics();
   const narratives = await runNarratives();
-  const signals = await generateSignals(bundles, narratives);
 
   logger.info(
-    { assets: bundles.length, narratives: narratives.length, signals },
+    { assets, narratives: narratives.length },
     '✅ seed complete',
   );
 }

@@ -46,8 +46,8 @@ export function marketDelta(
   const up = Math.log(1 + bump);
   const down = Math.log(1 - bump);
   const shift = (d: number): MixtureParams => ({ ...params, mu1: params.mu1 + d, mu2: params.mu2 + d });
-  const qUp = modelQuote(c, shift(up));
-  const qDown = modelQuote(c, shift(down));
+  const qUp = modelQuote(c, shift(up), spot * (1 + bump));
+  const qDown = modelQuote(c, shift(down), spot * (1 - bump));
   return ((qUp - qDown) / (2 * bump * spot)) * tauCorrection(c.tauHours, cfg);
 }
 
@@ -66,8 +66,8 @@ export function marketDeltaLogit(
   const bump = cfg.momentum.spotBump;
   const eps = cfg.debias.logitEps;
   const shift = (d: number): MixtureParams => ({ ...params, mu1: params.mu1 + d, mu2: params.mu2 + d });
-  const lUp = logit(clamp(modelQuote(c, shift(Math.log(1 + bump))), eps, 1 - eps));
-  const lDown = logit(clamp(modelQuote(c, shift(Math.log(1 - bump))), eps, 1 - eps));
+  const lUp = logit(clamp(modelQuote(c, shift(Math.log(1 + bump)), spot * (1 + bump)), eps, 1 - eps));
+  const lDown = logit(clamp(modelQuote(c, shift(Math.log(1 - bump)), spot * (1 - bump)), eps, 1 - eps));
   return ((lUp - lDown) / (2 * bump * spot)) * tauCorrection(c.tauHours, cfg);
 }
 

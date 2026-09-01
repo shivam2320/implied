@@ -9,8 +9,10 @@
  */
 import type { SentimentCoreConfig } from './config.js';
 import { defaultSentimentCoreConfig } from './config.js';
+import { IMPLIED_MODEL_VERSION } from './config.js';
 import { clamp } from './numeric.js';
-import type { BucketFit, Dislocation, ExpiryBucket, MarketConstraint } from './types.js';
+import { mixtureQuantile } from './distribution.js';
+import type { BucketFit, Dislocation, EstimatorUncertainty, ExpiryBucket, FitDiagnostics, MarketConstraint } from './types.js';
 
 export type SentimentLabel =
   | 'Strongly Bearish'
@@ -29,6 +31,9 @@ export interface SentimentChanges {
 export interface SentimentCoreOutput {
   asset: string;
   bucket: ExpiryBucket;
+  series_id: string | null;
+  expires_at: string | null;
+  bucket_market_count: number;
   score: number | null;
   label: SentimentLabel | null;
   bias: number | null;
@@ -40,9 +45,12 @@ export interface SentimentCoreOutput {
   conviction: number;
   fit_rmse: number | null;
   n_markets: number;
+  fit_diagnostics: FitDiagnostics | null;
+  estimator_uncertainty: EstimatorUncertainty | null;
   coverage: number | null; // strike balance 0..0.5; low → drift/skew damped (one-sided ladder)
-  deribit_divergence: number | null;
+  dispersion_gap: number | null;
   dislocations: Dislocation[];
+  input_provenance: FitInputProvenance;
   changes: SentimentChanges;
   // The fitted two-regime mixture θ + derived readouts, so the UI can draw the
   // implied-distribution curve every scalar above is a reading off. Null with no fit.
@@ -50,8 +58,60 @@ export interface SentimentCoreOutput {
   ts: string;
 }
 
+export interface FitInputProvenance {
+  source: 'polymarket_clob';
+  observed_at: string;
+  constraint_count: number;
+  constraints: Array<{
+    market_id: string;
+    kind: MarketConstraint['kind'];
+    strikes: readonly number[];
+    native_probability: number;
+    fit_probability_raw: number;
+    fit_probability_debiased: number;
+    complemented_to_fit_convention: boolean;
+    best_bid: number | null;
+    best_ask: number | null;
+    spread: number | null;
+    depth_within_1c_usd: number;
+    weight: number;
+    quote_observed_at: string | null;
+    reference_source: string | null;
+    reference_observed_at: string | null;
+    barrier_checked_through: string | null;
+  }>;
+}
+
+export function fitInputProvenance(constraints: MarketConstraint[], nowMs: number): FitInputProvenance {
+  const iso = (value?: number | null) => value == null || !Number.isFinite(value) ? null : new Date(value).toISOString();
+  return {
+    source: 'polymarket_clob',
+    observed_at: new Date(nowMs).toISOString(),
+    constraint_count: constraints.length,
+    constraints: constraints.map((constraint) => ({
+      market_id: constraint.marketId,
+      kind: constraint.kind,
+      strikes: [...constraint.strikes],
+      native_probability: constraint.nativeP ?? constraint.pRaw,
+      fit_probability_raw: constraint.pRaw,
+      fit_probability_debiased: constraint.pDebiased,
+      complemented_to_fit_convention: constraint.complemented ?? false,
+      best_bid: constraint.bestBid ?? null,
+      best_ask: constraint.bestAsk ?? null,
+      spread: constraint.spread ?? null,
+      depth_within_1c_usd: constraint.depthUsd,
+      weight: constraint.weight,
+      quote_observed_at: iso(constraint.quoteObservedAtMs),
+      reference_source: constraint.referenceSource ?? null,
+      reference_observed_at: iso(constraint.referenceObservedAtMs),
+      barrier_checked_through: iso(constraint.barrierCheckedThroughMs),
+    })),
+  };
+}
+
 /** Everything the dashboard needs to render the implied-distribution curve. */
 export interface FittedDistribution {
+  model_family: 'mixture_lognormal_5p' | 'lognormal_2p';
   mu1: number;
   sigma1: number;
   mu2: number;
@@ -59,6 +119,13 @@ export interface FittedDistribution {
   lambda: number;
   median: number; // price at F(K)=0.5
   sigma_mix: number; // std of ln(S_T)
+  sigma_ref_sqrt_tau: number;
+  tau_years: number;
+  p05: number;
+  p25: number;
+  p75: number;
+  p95: number;
+  model_version: string;
 }
 
 /** score = tanh(A·bias + B·momentum_z); also returns the pre-tanh linear value. */
@@ -132,10 +199,12 @@ export interface AssembleInput {
   asset: string;
   bucket: ExpiryBucket;
   fit: BucketFit | null;
+  fitCandidate?: BucketFit | null; // rejected attempt: expose diagnostics, never derived metrics
   momentumZ: number;
   repricingTotal: number;
   acceleration: number;
   constraints: MarketConstraint[]; // this bucket's constraints (for size + n_markets)
+  bucketMarketCount?: number;
   history: PreTanhPoint[];
   nowMs: number;
   cfg?: SentimentCoreConfig;
@@ -150,11 +219,16 @@ export function assembleBucketOutput(input: AssembleInput): SentimentCoreOutput 
   const cfg = input.cfg ?? defaultSentimentCoreConfig;
   const ts = new Date(input.nowMs).toISOString();
   const nMarkets = input.constraints.length;
+  const inputProvenance = fitInputProvenance(input.constraints, input.nowMs);
 
   if (!input.fit) {
+    const candidate = input.fitCandidate ?? null;
     return {
       asset: input.asset,
       bucket: input.bucket,
+      series_id: candidate?.expiryMs == null ? null : `${input.asset}:${candidate.expiryMs}`,
+      expires_at: candidate?.expiryMs == null ? null : new Date(candidate.expiryMs).toISOString(),
+      bucket_market_count: input.bucketMarketCount ?? nMarkets,
       score: null,
       label: null,
       bias: null,
@@ -164,11 +238,14 @@ export function assembleBucketOutput(input: AssembleInput): SentimentCoreOutput 
       repricing_total: input.repricingTotal,
       acceleration: input.acceleration,
       conviction: 0,
-      fit_rmse: null,
+      fit_rmse: candidate?.fitRmse ?? null,
       n_markets: nMarkets,
-      coverage: null,
-      deribit_divergence: null,
-      dislocations: [],
+      fit_diagnostics: candidate?.diagnostics ?? null,
+      estimator_uncertainty: null,
+      coverage: candidate?.coverage ?? null,
+      dispersion_gap: candidate?.dispersionGap ?? null,
+      dislocations: candidate?.dislocations ?? [],
+      input_provenance: inputProvenance,
       changes: { '1h': null, '4h': null, '24h': null, trend_strength: 0 },
       distribution: null,
       ts,
@@ -185,6 +262,9 @@ export function assembleBucketOutput(input: AssembleInput): SentimentCoreOutput 
   return {
     asset: input.asset,
     bucket: input.bucket,
+    series_id: fit.expiryMs == null ? null : `${input.asset}:${fit.expiryMs}`,
+    expires_at: fit.expiryMs == null ? null : new Date(fit.expiryMs).toISOString(),
+    bucket_market_count: input.bucketMarketCount ?? nMarkets,
     score,
     label: labelFor(score, cfg),
     bias: fit.bias,
@@ -196,11 +276,15 @@ export function assembleBucketOutput(input: AssembleInput): SentimentCoreOutput 
     conviction,
     fit_rmse: fit.fitRmse,
     n_markets: nMarkets,
+    fit_diagnostics: fit.diagnostics,
+    estimator_uncertainty: fit.estimatorUncertainty ?? null,
     coverage: fit.coverage,
-    deribit_divergence: fit.deribitDivergence,
+    dispersion_gap: fit.dispersionGap,
     dislocations: fit.dislocations,
+    input_provenance: inputProvenance,
     changes,
     distribution: {
+      model_family: fit.modelFamily,
       mu1: fit.params.mu1,
       sigma1: fit.params.sigma1,
       mu2: fit.params.mu2,
@@ -208,6 +292,13 @@ export function assembleBucketOutput(input: AssembleInput): SentimentCoreOutput 
       lambda: fit.params.lambda,
       median: fit.medianF,
       sigma_mix: fit.sigmaMix,
+      sigma_ref_sqrt_tau: fit.sigmaRefSqrtTau,
+      tau_years: fit.tauYears,
+      p05: mixtureQuantile(0.05, fit.params, fit.medianF),
+      p25: mixtureQuantile(0.25, fit.params, fit.medianF),
+      p75: mixtureQuantile(0.75, fit.params, fit.medianF),
+      p95: mixtureQuantile(0.95, fit.params, fit.medianF),
+      model_version: IMPLIED_MODEL_VERSION,
     },
     ts,
   };

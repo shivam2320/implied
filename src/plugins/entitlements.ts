@@ -13,7 +13,7 @@ import { ForbiddenError } from '../lib/errors.js';
  *
  *   Core (FREE)         → expected price, sentiment, volatility, tail risk, narratives, markets
  *   Pro (PRO)           → repricing, distribution shift, cliffs, skew, levels
- *   Institutional       → smart money, regime, surprises, contagion, signal performance
+ *   Institutional       → holder cohorts, regime, surprises and contagion
  */
 const RANK: Record<ApiKeyTier, number> = { FREE: 0, PRO: 1, INSTITUTIONAL: 2 };
 

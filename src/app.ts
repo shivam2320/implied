@@ -26,7 +26,6 @@ import { websocketGateway } from './realtime/ws.gateway.js';
 import { systemRoutes } from './api/system.routes.js';
 import { marketsRoutes } from './modules/markets/markets.routes.js';
 import { assetsRoutes } from './modules/assets/assets.routes.js';
-import { signalsRoutes } from './modules/signals/signals.routes.js';
 import { narrativesRoutes } from './modules/narratives/narratives.routes.js';
 import { volatilityRoutes } from './modules/volatility/volatility.routes.js';
 import { insightsRoutes } from './modules/insights/insights.routes.js';
@@ -102,7 +101,7 @@ export async function buildApp() {
       info: {
         title: 'Implied API',
         description:
-          'Real-time crypto prediction-market intelligence: implied prices, volatility, sentiment, narratives and trading signals derived from Polymarket.',
+          'Transparent Polymarket analytics: observed market data plus documented derived and fitted measurements, without trading recommendations.',
         version: '0.1.0',
       },
       servers: [{ url: `http://localhost:${config.server.port}` }],
@@ -116,7 +115,6 @@ export async function buildApp() {
         { name: 'markets', description: 'Normalized prediction markets' },
         { name: 'holders', description: 'Per-outcome holder composition' },
         { name: 'assets', description: 'Per-asset derived analytics' },
-        { name: 'signals', description: 'Trading signals' },
         { name: 'narratives', description: 'Aggregated macro narratives' },
         { name: 'volatility', description: 'Implied volatility expectations' },
         { name: 'system', description: 'Health & operations' },
@@ -136,7 +134,6 @@ export async function buildApp() {
       await v1.register(marketsRoutes);
       await v1.register(holdersRoutes);
       await v1.register(assetsRoutes);
-      await v1.register(signalsRoutes);
       await v1.register(narrativesRoutes);
       await v1.register(volatilityRoutes);
       await v1.register(insightsRoutes);

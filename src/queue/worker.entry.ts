@@ -7,6 +7,7 @@ import { createIngestionWorker } from './workers/ingestion.worker.js';
 import { createAnalyticsWorker } from './workers/analytics.worker.js';
 import { registerSchedules } from './scheduler.js';
 import { closeQueues, enqueueIngestion, enqueueAnalytics } from './queues.js';
+import { startChainlinkTwapCollector } from '../ingestion/chainlinkTwap.collector.js';
 
 /**
  * Worker process entrypoint. Runs the BullMQ workers + the scheduler. In a
@@ -15,6 +16,7 @@ import { closeQueues, enqueueIngestion, enqueueAnalytics } from './queues.js';
  */
 async function main(): Promise<void> {
   startEventSubscriber();
+  const chainlinkTwapCollector = startChainlinkTwapCollector();
 
   const ingestionWorker = createIngestionWorker();
   const analyticsWorker = createAnalyticsWorker();
@@ -32,6 +34,7 @@ async function main(): Promise<void> {
 
   closeWithGrace({ delay: 10_000 }, async () => {
     logger.info('shutting down worker...');
+    chainlinkTwapCollector.close();
     await Promise.allSettled([ingestionWorker.close(), analyticsWorker.close()]);
     await closeQueues();
     await prisma.$disconnect();

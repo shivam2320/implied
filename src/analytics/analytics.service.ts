@@ -11,7 +11,6 @@ import type { MarketStructure } from '../types/domain.js';
 import { computeExpectedPrice } from './expectedPrice.engine.js';
 import { computeOutcomeUncertainty } from './volatility.engine.js';
 import { computeSentiment, computeBreakout, computeSentimentWindows } from './sentiment.engine.js';
-import { detectDivergences, type DivergenceFinding } from './divergence.engine.js';
 import { computeTailRisk } from './tailRisk.engine.js';
 import { computeConvictionScore } from './conviction.engine.js';
 import { computeConfidenceScore } from './confidence.engine.js';
@@ -47,7 +46,6 @@ export interface AssetAnalyticsBundle {
   outcomeUncertainty: ReturnType<typeof computeOutcomeUncertainty>;
   sentiment: ReturnType<typeof computeSentiment>;
   breakout: ReturnType<typeof computeBreakout>;
-  divergences: DivergenceFinding[];
 }
 
 /** Distinct assets that currently have open, price-relevant markets. */
@@ -214,7 +212,6 @@ export async function runAssetAnalytics(asset: string): Promise<AssetAnalyticsBu
   const smartLean = smartMoney.proxy === 'holders' ? smartMoney.smartMoneySentiment : null;
   const sentiment = computeSentiment(full, { smartLean });
   const breakout = computeBreakout(full);
-  const divergences = detectDivergences(full, sentiment);
   const flowVolatility = computeVolatilityFlow(full, cycleStart.getTime()); // repricing-intensity vol
 
   // Real-capital input for the confidence score: total holder AUM across the
@@ -418,7 +415,7 @@ export async function runAssetAnalytics(asset: string): Promise<AssetAnalyticsBu
       });
     }
 
-    // Primary = the horizon with the most markets (drives signals + default view).
+    // Primary = the horizon with the most markets (drives the compatibility asset view).
     if (!primary || bucket.markets.length > (buckets.find((b) => b.label === primary!.horizon)?.markets.length ?? 0)) {
       primary = { horizon: bucket.label, expectedPrice, uncertainty };
     }
@@ -438,7 +435,6 @@ export async function runAssetAnalytics(asset: string): Promise<AssetAnalyticsBu
     flowVolatility,
     sentiment,
     breakout,
-    divergences,
   };
 }
 
@@ -529,13 +525,14 @@ export async function publishRegimeIfChanged() {
   return regime;
 }
 
-/** Run analytics for all tracked assets; returns bundles for signal generation. */
-export async function runAllAnalytics(): Promise<AssetAnalyticsBundle[]> {
+/** Run descriptive compatibility analytics for all tracked assets. */
+export async function runAllAnalytics(): Promise<number> {
   const assets = await listTrackedAssets();
-  const bundles: AssetAnalyticsBundle[] = [];
+  let processed = 0;
   for (const asset of assets) {
     try {
-      bundles.push(await runAssetAnalytics(asset));
+      await runAssetAnalytics(asset);
+      processed += 1;
     } catch (err) {
       logger.error({ err, asset }, 'asset analytics failed');
     }
@@ -550,5 +547,5 @@ export async function runAllAnalytics(): Promise<AssetAnalyticsBundle[]> {
   await invalidate('cache:asset:');
   await invalidate('cache:volatility:');
   logger.info({ assets: assets.length }, 'analytics cycle complete');
-  return bundles;
+  return processed;
 }

@@ -3,8 +3,8 @@
  *
  * Consumes the cleaned, debiased, weighted `MarketConstraint`s and the fitted
  * distribution per bucket. It never re-reads raw prices and never re-implements
- * market-kind handling — the survival mapping (incl. future DIP reflection) lives
- * in `constraintSurvival`, the single authority.
+ * market-kind handling. Terminal settlement ladders and barrier-touch contracts
+ * are deliberately emitted as separate level surfaces.
  *
  * Three views per (asset, bucket, primary expiry):
  *   • Key Levels — strikes the crowd is near-certain about (floors / ceilings)
@@ -15,7 +15,7 @@
 import type { SentimentCoreConfig } from './config.js';
 import { defaultSentimentCoreConfig } from './config.js';
 import type { BucketFit, ExpiryBucket, MarketConstraint } from './types.js';
-import { constraintSurvival, mixtureCdf } from './distribution.js';
+import { constraintSurvival, mixtureCdf, mixtureSurvival, mixtureTouchProbability, modelQuote } from './distribution.js';
 import { clamp, isotonic } from './numeric.js';
 
 const HOUR_MS = 3_600_000;
@@ -26,8 +26,10 @@ export type DislocationReason = 'monotonicity' | 'overround';
 
 export interface KeyLevel {
   price: number;
-  above_odds: number; // S(K) = P(finish ≥ K)
-  certainty: number; // support → S(K); resistance → 1 − S(K)
+  above_odds: number | null; // terminal only: S(K) = P(finish ≥ K)
+  certainty: number; // probability of the explicitly named event
+  basis: 'terminal' | 'barrier';
+  event: 'finish_above' | 'finish_below' | 'not_dip_to' | 'not_reach';
   strength: LevelStrength;
   depth_confidence: number; // from the defining strike's weight
   fit_agreement: number | null; // vs the fitted CDF (null if no fit)
@@ -37,6 +39,8 @@ export interface KeyLevel {
 
 export interface Cliff {
   type: CliffType;
+  basis: 'terminal' | 'barrier';
+  event: 'terminal_mass' | 'dip_probability_change' | 'reach_probability_change';
   strike: number; // location: upper strike of the steepest step in the run
   span: [number, number]; // [K_low, K_high] of the merged wall
   magnitude: number; // total mass across the run (0..1), kept for continuity
@@ -70,11 +74,15 @@ export interface SecondaryExpiry {
 }
 
 export interface LevelsOutput {
+  series_id?: string | null;
   bucket: ExpiryBucket;
   expiry_date: string | null; // primary expiry (highest total weight); null if empty
   support: KeyLevel[]; // key (nearest) floor first
   resistance: KeyLevel[]; // key (nearest) ceiling first
+  barrier_support: KeyLevel[]; // P(path never dips to K)
+  barrier_resistance: KeyLevel[]; // P(path never reaches K)
   cliffs: Cliff[]; // strongest wall first
+  barrier_cliffs: Cliff[]; // path-min/path-max probability walls
   range_bands: RangeBands;
   ladder_dislocations: LadderDislocation[];
   secondary_expiries: SecondaryExpiry[];
@@ -93,7 +101,7 @@ interface LadderPoint {
 function ladderPoints(cons: MarketConstraint[], spot: number, bandPct: number): Array<Omit<LadderPoint, 'adjusted'>> {
   const out: Array<Omit<LadderPoint, 'adjusted'>> = [];
   for (const c of cons) {
-    const s = constraintSurvival(c); // ABOVE / UP_DOWN / DIP → {strike, survival}; RANGE → null
+    const s = constraintSurvival(c); // terminal ABOVE / UP_DOWN only
     if (!s) continue;
     if (Math.abs(s.strike - spot) / spot > bandPct) continue; // ± band around spot
     out.push({ strike: s.strike, survival: clamp(s.survival, 0, 1), weight: Math.max(0, c.weight), marketId: c.marketId });
@@ -129,7 +137,7 @@ function isotonicLadder(
 
 function levelFitAgreement(K: number, certainty: number, side: CliffType, fit: BucketFit | null): number | null {
   if (!fit) return null;
-  const fitAbove = 1 - mixtureCdf(K, fit.params);
+  const fitAbove = mixtureSurvival(K, fit.params);
   const fitCertainty = side === 'SUPPORT' ? fitAbove : 1 - fitAbove;
   return clamp(1 - Math.abs(certainty - fitCertainty), 0, 1);
 }
@@ -170,11 +178,11 @@ function detectLevels(curve: LadderPoint[], bucket: ExpiryBucket, fit: BucketFit
     const S = p.adjusted;
     if (S >= t.decent) {
       const agreement = levelFitAgreement(p.strike, S, 'SUPPORT', fit);
-      support.push(mkLevel(p, S, S, tierOf(S, t), agreement, expiry));
+      support.push(mkLevel(p, S, S, tierOf(S, t), agreement, expiry, 'terminal', 'finish_above'));
     } else if (1 - S >= t.decent) {
       const cert = 1 - S;
       const agreement = levelFitAgreement(p.strike, cert, 'RESISTANCE', fit);
-      resistance.push(mkLevel(p, S, cert, tierOf(cert, t), agreement, expiry));
+      resistance.push(mkLevel(p, S, cert, tierOf(cert, t), agreement, expiry, 'terminal', 'finish_below'));
     }
   }
   support.sort((a, b) => b.price - a.price); // highest floor = key support
@@ -182,17 +190,75 @@ function detectLevels(curve: LadderPoint[], bucket: ExpiryBucket, fit: BucketFit
   return { support: collapseByTier(support), resistance: collapseByTier(resistance) };
 }
 
-function mkLevel(p: LadderPoint, aboveOdds: number, certainty: number, strength: LevelStrength, agreement: number | null, expiry: string): KeyLevel {
+function mkLevel(
+  p: LadderPoint,
+  aboveOdds: number | null,
+  certainty: number,
+  strength: LevelStrength,
+  agreement: number | null,
+  expiry: string,
+  basis: KeyLevel['basis'],
+  event: KeyLevel['event'],
+): KeyLevel {
   return {
     price: p.strike,
-    above_odds: round4(aboveOdds),
+    above_odds: aboveOdds == null ? null : round4(aboveOdds),
     certainty: round4(certainty),
+    basis,
+    event,
     strength,
     depth_confidence: round3(p.weight),
     fit_agreement: agreement == null ? null : round3(agreement),
     confidence: foldConfidence(p.weight, agreement),
     expiry_date: expiry,
   };
+}
+
+/** Raw barrier levels. Their certainty is the quoted probability that the barrier holds. */
+function detectBarrierLevels(
+  cons: MarketConstraint[],
+  bucket: ExpiryBucket,
+  fit: BucketFit | null,
+  spot: number,
+  bandPct: number,
+  expiry: string,
+  cfg: SentimentCoreConfig,
+): { support: KeyLevel[]; resistance: KeyLevel[] } {
+  const t = cfg.levels.tiers[bucket === 'longer' ? 'longer' : bucket];
+  const support: KeyLevel[] = [];
+  const resistance: KeyLevel[] = [];
+  const heaviest = new Map<string, MarketConstraint>();
+  for (const c of cons) {
+    if (c.kind !== 'DIP' && c.kind !== 'TOUCH_UP') continue;
+    const strike = c.strikes[0];
+    if (strike == null || Math.abs(strike - spot) / spot > bandPct) continue;
+    const key = `${c.kind}:${strike}`;
+    const prev = heaviest.get(key);
+    if (!prev || c.weight > prev.weight) heaviest.set(key, c);
+  }
+  for (const c of heaviest.values()) {
+    const strike = c.strikes[0]!;
+    const certainty = clamp(1 - c.pDebiased, 0, 1);
+    if (certainty < t.decent) continue;
+    const modelCertainty = fit ? 1 - modelQuote(c, fit.params, spot) : null;
+    const agreement = modelCertainty == null ? null : clamp(1 - Math.abs(certainty - modelCertainty), 0, 1);
+    const point: LadderPoint = { strike, survival: NaN, adjusted: NaN, weight: Math.max(0, c.weight), marketId: c.marketId };
+    const level = mkLevel(
+      point,
+      null,
+      certainty,
+      tierOf(certainty, t),
+      agreement,
+      expiry,
+      'barrier',
+      c.kind === 'DIP' ? 'not_dip_to' : 'not_reach',
+    );
+    if (c.kind === 'DIP' && strike < spot) support.push(level);
+    if (c.kind === 'TOUCH_UP' && strike > spot) resistance.push(level);
+  }
+  support.sort((a, b) => b.price - a.price);
+  resistance.sort((a, b) => a.price - b.price);
+  return { support: collapseByTier(support), resistance: collapseByTier(resistance) };
 }
 
 // ─── Fix 4: density-normalized cliffs with step merging ──────────────────────────
@@ -228,6 +294,8 @@ function detectCliffs(curve: LadderPoint[], spot: number, fit: BucketFit | null,
       const agreement = cliffFitAgreement(kLow, kHigh, mass, fit);
       cliffs.push({
         type: location < spot ? 'SUPPORT' : 'RESISTANCE',
+        basis: 'terminal',
+        event: 'terminal_mass',
         strike: location,
         span: [kLow, kHigh],
         magnitude: round3(mass),
@@ -248,6 +316,78 @@ function detectCliffs(curve: LadderPoint[], spot: number, fit: BucketFit | null,
   }
   flush();
   return cliffs.sort((a, b) => b.strength - a.strength);
+}
+
+function detectBarrierCliffs(cons: MarketConstraint[], spot: number, fit: BucketFit | null, expiry: string, cfg: SentimentCoreConfig): {
+  cliffs: Cliff[];
+  dislocations: LadderDislocation[];
+} {
+  const cliffs: Cliff[] = [];
+  const dislocations: LadderDislocation[] = [];
+  for (const kind of ['DIP', 'TOUCH_UP'] as const) {
+    const byStrike = new Map<number, MarketConstraint>();
+    for (const c of cons) {
+      if (c.kind !== kind || c.strikes[0] == null) continue;
+      const strike = c.strikes[0];
+      const prev = byStrike.get(strike);
+      if (!prev || c.weight > prev.weight) byStrike.set(strike, c);
+    }
+    const rows = [...byStrike.values()].sort((a, b) => a.strikes[0]! - b.strikes[0]!);
+    if (rows.length < 2) continue;
+    const increasing = kind === 'DIP';
+    const adjusted = isotonic(rows.map((c) => c.pDebiased), rows.map((c) => c.weight), increasing);
+    rows.forEach((c, i) => {
+      if (Math.abs(c.pDebiased - adjusted[i]!) > cfg.levels.isotonicFlag) {
+        dislocations.push({ market_id: c.marketId, raw_p: round4(c.pDebiased), adjusted_p: round4(adjusted[i]!), w: round3(c.weight), reason: 'monotonicity' });
+      }
+    });
+    interface Step { i: number; change: number; density: number }
+    const steps: Step[] = [];
+    for (let i = 0; i < rows.length - 1; i++) {
+      const gap = (rows[i + 1]!.strikes[0]! - rows[i]!.strikes[0]!) / spot;
+      if (gap <= 0) continue;
+      const change = increasing ? adjusted[i + 1]! - adjusted[i]! : adjusted[i]! - adjusted[i + 1]!;
+      steps.push({ i, change, density: change / gap });
+    }
+    let run: Step[] = [];
+    const flush = () => {
+      if (!run.length) return;
+      const first = run[0]!.i;
+      const last = run[run.length - 1]!.i + 1;
+      const kLow = rows[first]!.strikes[0]!;
+      const kHigh = rows[last]!.strikes[0]!;
+      const mass = increasing ? adjusted[last]! - adjusted[first]! : adjusted[first]! - adjusted[last]!;
+      const spanPct = (kHigh - kLow) / spot;
+      if (mass >= cfg.levels.cliffMassFloor && spanPct > 0 && spanPct <= cfg.levels.cliffMaxSpanPct) {
+        const steepest = run.reduce((a, b) => b.change > a.change ? b : a);
+        let depth = Infinity;
+        for (let i = first; i <= last; i++) depth = Math.min(depth, rows[i]!.weight);
+        let agreement: number | null = null;
+        if (fit) {
+          const side = kind === 'DIP' ? 'down' : 'up';
+          const pLow = mixtureTouchProbability(kLow, spot, fit.params, side);
+          const pHigh = mixtureTouchProbability(kHigh, spot, fit.params, side);
+          const fitMass = increasing ? pHigh - pLow : pLow - pHigh;
+          agreement = clamp(1 - Math.abs(mass - fitMass), 0, 1);
+        }
+        cliffs.push({
+          type: kind === 'DIP' ? 'SUPPORT' : 'RESISTANCE', basis: 'barrier',
+          event: kind === 'DIP' ? 'dip_probability_change' : 'reach_probability_change',
+          strike: rows[steepest.i + 1]!.strikes[0]!, span: [kLow, kHigh], magnitude: round3(mass),
+          strength: round2(mass / spanPct), from_probability: round4(adjusted[first]!), to_probability: round4(adjusted[last]!),
+          depth_confidence: round3(depth), fit_agreement: agreement == null ? null : round3(agreement),
+          confidence: foldConfidence(depth, agreement), expiry_date: expiry,
+        });
+      }
+      run = [];
+    };
+    for (const step of steps) {
+      if (step.density >= cfg.levels.cliffMergeMinDensity) run.push(step);
+      else flush();
+    }
+    flush();
+  }
+  return { cliffs: cliffs.sort((a, b) => b.strength - a.strength), dislocations };
 }
 
 // ─── Fix 5: renormalized range bands + overround dislocation ─────────────────────
@@ -310,7 +450,7 @@ export function computeBucketLevels(input: ComputeLevelsInput): LevelsOutput {
   const bandPct = cfg.levels.bandPct[bucket === 'longer' ? 'longer' : bucket];
 
   const empty: LevelsOutput = {
-    bucket, expiry_date: null, support: [], resistance: [], cliffs: [],
+    bucket, expiry_date: null, support: [], resistance: [], barrier_support: [], barrier_resistance: [], cliffs: [], barrier_cliffs: [],
     range_bands: { decent: null, strong: null, very_strong: null }, ladder_dislocations: [], secondary_expiries: [],
   };
   if (cons.length === 0 || spot <= 0) return empty;
@@ -329,7 +469,9 @@ export function computeBucketLevels(input: ComputeLevelsInput): LevelsOutput {
   const raw = ladderPoints(primary.cs, spot, bandPct);
   const { curve, dislocations } = isotonicLadder(raw, cfg);
   const { support, resistance } = detectLevels(curve, bucket, fit, expiry, cfg);
+  const barrier = detectBarrierLevels(primary.cs, bucket, fit, spot, bandPct, expiry, cfg);
   const cliffs = detectCliffs(curve, spot, fit, expiry, cfg);
+  const barrierCliffs = detectBarrierCliffs(primary.cs, spot, fit, expiry, cfg);
   const { bands, dislocation } = computeRangeBands(primary.cs, spot, bandPct, cfg);
 
   return {
@@ -337,9 +479,12 @@ export function computeBucketLevels(input: ComputeLevelsInput): LevelsOutput {
     expiry_date: expiry,
     support,
     resistance,
+    barrier_support: barrier.support,
+    barrier_resistance: barrier.resistance,
     cliffs,
+    barrier_cliffs: barrierCliffs.cliffs,
     range_bands: bands,
-    ladder_dislocations: dislocation ? [...dislocations, dislocation] : dislocations,
+    ladder_dislocations: dislocation ? [...dislocations, ...barrierCliffs.dislocations, dislocation] : [...dislocations, ...barrierCliffs.dislocations],
     secondary_expiries: groups.slice(1).map((g) => ({ expiry_date: new Date(g.k * HOUR_MS).toISOString(), weight: round3(g.weight), n_markets: g.cs.length })),
   };
 }

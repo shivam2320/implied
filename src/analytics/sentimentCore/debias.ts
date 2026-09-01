@@ -70,6 +70,15 @@ export interface ResolvedSample {
   p: number;
   outcome: 0 | 1;
   tauYears?: number; // original tenor; used to keep the FLB fit short-tenor only
+  observedAtMs?: number;
+  resolvedAtMs?: number;
+}
+
+export interface DebiasCalibrationReport {
+  params: DebiasParams;
+  mode: 'cold_start' | 'partially_learned' | 'learned';
+  flb: { source: 'cold_start' | 'learned'; samples: number; minimum: number };
+  tenor: { source: 'cold_start' | 'learned'; samples: number; minimum: number };
 }
 
 /**
@@ -146,12 +155,49 @@ export function calibrateDebias(
   resolved: ResolvedSample[],
   cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
 ): DebiasParams {
+  return calibrateDebiasWithReport(nearCertainty, resolved, cfg).params;
+}
+
+export function calibrateDebiasWithReport(
+  nearCertainty: YieldSample[],
+  resolved: ResolvedSample[],
+  cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
+): DebiasCalibrationReport {
   const cold = coldDebiasParams(cfg);
   const flb = calibrateFlb(resolved, cfg);
   const alpha = flb?.alpha ?? cold.alpha;
   const beta0 = flb?.beta0 ?? cold.beta0;
-  const beta1 = calibrateBeta1(nearCertainty, { alpha, beta0 }, cfg) ?? cold.beta1;
-  return { alpha, beta0, beta1 };
+  const tenor = calibrateBeta1(nearCertainty, { alpha, beta0 }, cfg);
+  const params = { alpha, beta0, beta1: tenor ?? cold.beta1 };
+  const flbLearned = flb != null;
+  const tenorLearned = tenor != null;
+  return {
+    params,
+    mode: flbLearned && tenorLearned ? 'learned' : flbLearned || tenorLearned ? 'partially_learned' : 'cold_start',
+    flb: { source: flbLearned ? 'learned' : 'cold_start', samples: resolved.filter((s) => s.tauYears == null || s.tauYears <= cfg.debias.flbMaxTauYears).length, minimum: cfg.debias.flbMinResolved },
+    tenor: { source: tenorLearned ? 'learned' : 'cold_start', samples: nearCertainty.filter((s) => s.mid > cfg.debias.nearCertaintyMid && s.tauYears > 0).length, minimum: cfg.debias.minNearCert },
+  };
+}
+
+/** Expanding-window, strictly out-of-sample FLB check. */
+export function rollingFlbValidation(
+  samples: ResolvedSample[],
+  cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
+): { n: number; raw_brier: number | null; calibrated_brier: number | null; improvement: number | null } {
+  const ordered = samples.filter((s) => s.resolvedAtMs != null).sort((a, b) => a.resolvedAtMs! - b.resolvedAtMs!);
+  let rawLoss = 0; let calibratedLoss = 0; let n = 0;
+  for (let i = cfg.debias.flbMinResolved; i < ordered.length; i++) {
+    const fit = calibrateFlb(ordered.slice(0, i), cfg);
+    if (!fit) continue;
+    const sample = ordered[i]!;
+    const calibrated = debiasPrice(sample.p, 0, { alpha: fit.alpha, beta0: fit.beta0, beta1: 0 }, cfg);
+    rawLoss += (sample.p - sample.outcome) ** 2;
+    calibratedLoss += (calibrated - sample.outcome) ** 2;
+    n += 1;
+  }
+  if (!n) return { n: 0, raw_brier: null, calibrated_brier: null, improvement: null };
+  const raw = rawLoss / n; const calibrated = calibratedLoss / n;
+  return { n, raw_brier: raw, calibrated_brier: calibrated, improvement: raw - calibrated };
 }
 
 /** Weighted OLS of y on x. Returns null for degenerate input. */

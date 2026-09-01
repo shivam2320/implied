@@ -7,10 +7,9 @@ import { usd, num } from '@/lib/format';
 // chart never contradicts its own support/resistance. No charting dependency.
 
 type Dist = { mu1: number; sigma1: number; mu2: number; sigma2: number; lambda: number; median: number; sigma_mix: number };
-type Bucket = { bucket: string; distribution: Dist | null; drift: number | null; skew5: number | null; label: string | null; conviction: number };
+type Bucket = { bucket: string; series_id?: string | null; expires_at?: string | null; ts?: string; n_markets?: number; input_provenance?: { source: string; observed_at: string; constraint_count: number; constraints: Array<{ quote_observed_at?: string | null }> }; fit_diagnostics?: { modelFamily?: string; effectiveMarkets: number; weightHhi: number; maxAbsResidual: number; boundaryFlags: string[]; constraintKinds?: Record<string, number> } | null; distribution: Dist & { model_family?: string; model_version?: string } | null; drift: number | null; skew5: number | null; label: string | null; conviction: number };
 type KeyLevel = { price: number; certainty: number; strength: string };
 
-const BUCKETS = ['daily', 'weekly', 'monthly', 'longer'] as const;
 const SQRT2PI = Math.sqrt(2 * Math.PI);
 const lnPdf = (x: number, mu: number, s: number) => (x <= 0 ? 0 : Math.exp(-0.5 * ((Math.log(x) - mu) / s) ** 2) / (x * s * SQRT2PI));
 const mixPdf = (x: number, d: Dist) => d.lambda * lnPdf(x, d.mu1, d.sigma1) + (1 - d.lambda) * lnPdf(x, d.mu2, d.sigma2);
@@ -37,18 +36,48 @@ const kUsd = (x: number) => { const a = Math.abs(x); return a >= 1000 ? '$' + (x
 
 const W = 760, HGT = 320, PADL = 16, PADR = 16, PADT = 48, PADB = 28;
 
-export default function DistributionCurve({ v2 }: { v2: any }) {
+export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?: any }) {
   const buckets: Bucket[] = v2?.buckets || [];
+  const canonical: Bucket | null = snapshot?.distribution?.params ? {
+    bucket: snapshot.bucket,
+    series_id: snapshot.provenance?.series_id,
+    expires_at: snapshot.expires_at,
+    ts: snapshot.observed_at,
+    n_markets: snapshot.quality?.market_count,
+    input_provenance: snapshot.provenance?.fit_inputs,
+    fit_diagnostics: snapshot.quality?.fit_diagnostics,
+    distribution: {
+      ...snapshot.distribution.params,
+      median: snapshot.distribution.median,
+      sigma_mix: snapshot.distribution.sigma_mix,
+      model_family: snapshot.distribution.family,
+      model_version: snapshot.model_version,
+    },
+    drift: snapshot.distribution.drift,
+    skew5: snapshot.distribution.skew_5pct,
+    label: snapshot.interpretation?.sentiment_label ?? null,
+    conviction: snapshot.interpretation?.conviction ?? 0,
+  } : null;
+  const series: Bucket[] = canonical
+    ? [canonical]
+    : (Array.isArray(v2?.series) ? v2.series : buckets).filter((s: Bucket) => s.distribution);
   const levels: any[] = v2?.levels || [];
-  const spot: number | null = v2?.spot ?? null;
-  const headline: string = v2?.headline?.bucket || '';
-  const has = (name: string) => buckets.some((b) => b.bucket === name && b.distribution);
-  const firstFit = buckets.find((b) => b.distribution)?.bucket;
-  const [pick, setPick] = useState('');
-  const active = (pick && has(pick) ? pick : '') || (has(headline) ? headline : '') || firstFit || 'daily';
-  const out = buckets.find((b) => b.bucket === active);
-  const lvl = levels.find((l) => l.bucket === active);
+  const spot: number | null = snapshot?.spot ?? v2?.spot ?? null;
+  const headlineId: string = canonical?.series_id || v2?.headline?.series_id || '';
+  const active = (series.some((s) => s.series_id === headlineId) ? headlineId : '') || series[0]?.series_id || '';
+  const out = series.find((s) => s.series_id === active) || series[0];
+  const levelsMatch = v2?.headline?.series_id === out?.series_id && v2?.ts === out?.ts;
+  const lvl = levelsMatch ? levels.find((l) => l.bucket === out?.bucket) : null;
   const dist = out?.distribution || null;
+  const settlement = out?.expires_at ? new Date(out.expires_at) : null;
+  const settlementLabel = settlement ? settlement.toLocaleString([], { month: 'short', day: 'numeric', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'unknown settlement';
+  const inputQuotes = out?.input_provenance?.constraints?.map((constraint) => constraint.quote_observed_at).filter((value): value is string => !!value) ?? [];
+  const quoteTimes = inputQuotes.map((value) => new Date(value).getTime()).filter(Number.isFinite);
+  const quoteRange = quoteTimes.length
+    ? `${new Date(Math.min(...quoteTimes)).toLocaleTimeString()}–${new Date(Math.max(...quoteTimes)).toLocaleTimeString()}`
+    : 'quote timestamps unavailable';
+  const fitObservedAt = out?.ts || out?.input_provenance?.observed_at || v2?.ts || null;
+  const spotProvenance = snapshot?.provenance?.spot_reference ?? v2?.spot_provenance;
 
   const svgRef = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<{ price: number; dens: number; surv: number } | null>(null);
@@ -134,20 +163,19 @@ export default function DistributionCurve({ v2 }: { v2: any }) {
   return (
     <div style={{ opacity: dim ? 0.55 : 1, transition: 'opacity .2s' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', gap: 4 }}>
-          {BUCKETS.map((b) => {
-            const on = b === active, dis = !has(b);
-            return (<span key={b} onClick={() => !dis && setPick(b)}
-              style={{ padding: '4px 12px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: dis ? 'default' : 'pointer', textTransform: 'capitalize',
-                background: on ? 'var(--teal)' : 'var(--panel2)', color: on ? '#001' : dis ? 'var(--muted)' : 'var(--text)', border: '1px solid var(--line)', opacity: dis ? 0.4 : 1 }}>{b}</span>);
-          })}
-        </div>
+        <span className="provenance fitted">exact series</span>
+        <span className="series-select">{settlementLabel} · {out?.bucket} · {out?.n_markets ?? 0} markets</span>
         {dim ? <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--gold)', border: '1px solid var(--gold)', borderRadius: 20, padding: '2px 9px' }}>LOW CONFIDENCE</span> : null}
-        <div className="sticker mono" style={{ marginLeft: 'auto' }}>fitted mixture · {active} · μσλ</div>
+        <div className="sticker mono" style={{ marginLeft: 'auto' }}>settles {settlementLabel} · {out?.bucket} · μσλ</div>
+      </div>
+      <div className="chain-series-note" style={{ marginBottom: 10 }}>
+        <span className="provenance fitted">fitted snapshot</span> {fitObservedAt ? new Date(fitObservedAt).toLocaleString() : 'timestamp unavailable'} · {out?.input_provenance?.constraint_count ?? out?.n_markets ?? 0} persisted CLOB constraints · input quotes {quoteRange}
+        {' '}<span className="provenance observed">spot</span> {spotProvenance?.source || 'source unavailable'}{spotProvenance?.observed_at ? ` at ${new Date(spotProvenance.observed_at).toLocaleString()}` : ''}
+        {' '}<span className="provenance derived">model</span> {out?.distribution?.model_version || 'version unavailable'} · {out?.fit_diagnostics?.modelFamily || out?.distribution?.model_family || 'family unavailable'}
       </div>
 
       {!g || !dist ? (
-        <div className="empty" style={{ height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>No fitted distribution for {active} yet — run the worker</div>
+        <div className="empty" style={{ height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>No exact-settlement distribution has at least five usable constraints yet</div>
       ) : (
         <>
           {/* CORRECTNESS 3 — drift labelled in σ; crash-P from the CDF. Item-7 strip. */}
@@ -218,6 +246,13 @@ export default function DistributionCurve({ v2 }: { v2: any }) {
             <span><span style={{ color: 'var(--red)' }}>▉</span> crash tail &lt;{kUsd(g.crashX)}</span>
             <span style={{ marginLeft: 'auto' }}>skew {(out?.skew5 ?? 0) >= 0 ? '+' : ''}{num((out?.skew5 ?? 0) * 100, 1)}pp · hover for P(≥ price)</span>
           </div>
+          {out?.fit_diagnostics ? <div className="fit-diagnostics">
+            <span><b>Effective N</b> {num(out.fit_diagnostics.effectiveMarkets, 1)} / {out.n_markets ?? 0}</span>
+            <span><b>Weight HHI</b> {num(out.fit_diagnostics.weightHhi, 3)}</span>
+            <span><b>Max residual</b> {num(out.fit_diagnostics.maxAbsResidual * 100, 1)}pp</span>
+            <span className={out.fit_diagnostics.boundaryFlags.length ? 'gold' : ''}><b>Parameter bounds</b> {out.fit_diagnostics.boundaryFlags.length ? out.fit_diagnostics.boundaryFlags.join(', ') : 'none'}</span>
+            {out.fit_diagnostics.constraintKinds ? <span><b>Constraint mix</b> {Object.entries(out.fit_diagnostics.constraintKinds).map(([kind, count]) => `${kind.toLowerCase()}: ${count}`).join(' · ')}</span> : null}
+          </div> : null}
           {g.secondary.length ? (
             <div className="sticker" style={{ marginTop: 4 }}>
               Out-of-mass levels (secondary, beyond 95% range): {g.secondary.map((l: any) => `${l.side} ${kUsd(l.price)}·${num(l.certainty * 100, 0)}%`).join(' · ')}

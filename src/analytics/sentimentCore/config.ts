@@ -37,6 +37,13 @@ export interface SentimentCoreConfig {
     driftTauFloorHours: number; // floor τ in the drift denominator (σ_ref·√τ→0 near expiry amplifies median noise)
     fallbackAnnualVol: number; // σ_ref used when neither options IV nor realized vol resolves
     dislocationThreshold: number; // |residual| beyond which a market is a dislocation
+    minEffectiveMarkets: number; // must cover the five free parameters after weight concentration
+    minEffectiveMarketsFallback: number; // two-parameter lognormal fallback
+    identificationRankTolerance: number; // singular values below max·tol do not identify a parameter direction
+    maxIdentificationCondition: number; // reject numerically fragile full-rank fits
+    maxAcceptedRmse: number; // native probability-unit fit error ceiling
+    bootstrapSamples: number; // deterministic Bayesian-bootstrap refits
+    bootstrapMinSuccessful: number; // suppress intervals below this count
     // Strike-coverage guard: with a one-sided ladder the median (drift) and skew are
     // under-determined, so the directional read is damped by how balanced coverage is.
     coverageBalanceRef: number; // minority-side weight fraction at which we fully trust drift/skew
@@ -163,6 +170,13 @@ export const defaultSentimentCoreConfig: SentimentCoreConfig = {
     driftTauFloorHours: 2,
     fallbackAnnualVol: 0.6,
     dislocationThreshold: 0.05,
+    minEffectiveMarkets: 5,
+    minEffectiveMarketsFallback: 2,
+    identificationRankTolerance: 1e-6,
+    maxIdentificationCondition: 1e8,
+    maxAcceptedRmse: 0.1,
+    bootstrapSamples: 24,
+    bootstrapMinSuccessful: 8,
     coverageBalanceRef: 0.15,
     atmBand: 0.02,
     driftTanhGain: 2.0,
@@ -272,3 +286,6 @@ export function resolveConfig(override?: DeepPartial<SentimentCoreConfig>): Sent
 }
 
 export type DeepPartial<T> = { [P in keyof T]?: Partial<T[P]> };
+
+/** Bump whenever the fitted-distribution mathematics or output semantics change. */
+export const IMPLIED_MODEL_VERSION = 'adaptive-lognormal-first-passage-identified@7';

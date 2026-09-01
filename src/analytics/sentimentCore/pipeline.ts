@@ -8,20 +8,22 @@
  */
 import { logger } from '../../lib/logger.js';
 import type { SentimentCoreConfig } from './config.js';
-import { defaultSentimentCoreConfig } from './config.js';
+import { defaultSentimentCoreConfig, IMPLIED_MODEL_VERSION } from './config.js';
 import type { ExpiryBucket, MarketConstraint } from './types.js';
 import type { RawMarket, SpotReader, VolReader, RealizedVolReader } from './sources.js';
 import { buildConstraints } from './marketInputs.js';
-import { applyDebias, calibrateDebias, coldDebiasParams, type YieldSample, type ResolvedSample } from './debias.js';
-import { fitBucket } from './distribution.js';
+import { applyDebias, calibrateDebiasWithReport, coldDebiasParams, type YieldSample, type ResolvedSample } from './debias.js';
+import { fitBucket, isFitUsable } from './distribution.js';
 import { marketDelta, barAggregate, updateMomentum, momentumOutput, type MarketBarEntry } from './momentum.js';
 import { assembleBucketOutput, computeScore, pickHeadline, type SentimentCoreOutput } from './score.js';
 import { computeBucketVolatility, initVolBucketState, type VolatilityOutput } from './volatility.js';
 import { computeBucketLevels, type LevelsOutput } from './levels.js';
+import { bootstrapFitUncertainty } from './uncertainty.js';
 import { getAssetState, type AssetState, type SentimentCoreState } from './persistence.js';
 
 const ALL_BUCKETS: ExpiryBucket[] = ['daily', 'weekly', 'monthly', 'longer'];
 const DAY_MS = 86_400_000;
+const exactSeriesKey = (bucket: ExpiryBucket, expiryMs: number) => `${IMPLIED_MODEL_VERSION}:${bucket}:${expiryMs}`;
 
 export interface RunAssetInput {
   asset: string;
@@ -36,9 +38,11 @@ export interface RunAssetInput {
 
 export interface RunAssetResult {
   outputs: SentimentCoreOutput[]; // one per bucket (never omitted)
+  seriesOutputs: SentimentCoreOutput[]; // every fitted exact-settlement series
   headline: SentimentCoreOutput | null;
   volatility: VolatilityOutput[]; // one per bucket (never omitted)
   levels: LevelsOutput[]; // support/resistance, one per bucket (stateless)
+  seriesLevels: LevelsOutput[]; // one per exact settlement; canonical selector source
   spot: number | null; // spot used for this cycle (x-axis anchor for the distribution curve)
   state: SentimentCoreState; // advanced (persist this)
 }
@@ -64,7 +68,7 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
 
   // Without spot we cannot classify strikes; return empty buckets, state untouched.
   if (spot == null || spot <= 0) {
-    return { outputs: emptyOutputs(asset, nowMs), headline: null, volatility: [], levels: [], spot: null, state: input.state };
+    return { outputs: emptyOutputs(asset, nowMs), seriesOutputs: [], headline: null, volatility: [], levels: [], seriesLevels: [], spot: null, state: input.state };
   }
 
   // Module 1 → 3: constraints, debiased.
@@ -75,25 +79,58 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
   for (const b of ALL_BUCKETS) byBucket.set(b, []);
   for (const c of debiased) byBucket.get(c.expiryBucket)!.push(c);
 
-  // Module 2: fit each bucket (warm-started), collecting logs.
-  const fits = new Map<ExpiryBucket, ReturnType<typeof fitBucket>>();
+  // Exact settlement is the statistical object. Broad buckets are retained only
+  // for navigation and headline selection; constraints from different expiries
+  // are never passed to the same terminal-distribution fit.
+  const series = new Map<string, { key: string; bucket: ExpiryBucket; expiryMs: number; cons: MarketConstraint[] }>();
+  for (const c of debiased) {
+    const expiryMs = c.expiryMs ?? Math.round(nowMs + c.tauHours * 3_600_000);
+    const key = exactSeriesKey(c.expiryBucket, expiryMs);
+    const group = series.get(key) ?? { key, bucket: c.expiryBucket, expiryMs, cons: [] };
+    group.cons.push(c);
+    series.set(key, group);
+  }
+
+  // Module 2: fit each exact series. Warm starts are series-specific so a newly
+  // selected expiry never inherits parameters from a different terminal event.
+  const fitsBySeries = new Map<string, ReturnType<typeof fitBucket>>();
+  const usableFitsBySeries = new Map<string, ReturnType<typeof fitBucket>>();
   const warmParams: AssetState['warmParams'] = { ...prior.warmParams };
-  for (const b of ALL_BUCKETS) {
-    const cons = byBucket.get(b)!;
-    if (cons.length < 2) {
-      fits.set(b, null);
-      continue;
-    }
+  const warmParamsBySeries: AssetState['warmParamsBySeries'] = { ...prior.warmParamsBySeries };
+  for (const group of series.values()) {
+    const { key, bucket: b, cons, expiryMs } = group;
     const tau = cons.reduce((a, c) => a + c.tauYears, 0) / cons.length;
     const sigmaRef = resolveSigmaRef(input, tau, cfg);
-    const fit = fitBucket({ spot, constraints: cons, sigmaRef, warmStart: prior.warmParams[b] ?? null, cfg });
-    fits.set(b, fit);
-    if (fit) {
-      warmParams[b] = fit.params;
+    const fit = fitBucket({ spot, constraints: cons, sigmaRef, warmStart: prior.warmParamsBySeries[key] ?? null, cfg });
+    fitsBySeries.set(key, fit);
+    const usableFit = isFitUsable(fit) ? fit : null;
+    if (usableFit) usableFit.estimatorUncertainty = bootstrapFitUncertainty({ spot, constraints: cons, sigmaRef, fit: usableFit, cfg });
+    usableFitsBySeries.set(key, usableFit);
+    if (usableFit) {
+      warmParamsBySeries[key] = usableFit.params;
       logger.info(
-        { asset, bucket: b, nMarkets: fit.nMarkets, fitRmse: fit.fitRmse, iterations: fit.iterations, wallMs: fit.solveMs },
-        'sentiment-core refit',
+        { asset, bucket: b, expiresAt: new Date(expiryMs).toISOString(), nMarkets: usableFit.nMarkets, fitRmse: usableFit.fitRmse, iterations: usableFit.iterations, wallMs: usableFit.solveMs },
+        'sentiment-core exact-series refit',
       );
+    } else if (fit) {
+      logger.warn(
+        { asset, bucket: b, expiresAt: new Date(expiryMs).toISOString(), nMarkets: fit.nMarkets, fitRmse: fit.fitRmse, diagnostics: fit.diagnostics },
+        'sentiment-core exact-series fit rejected by identification/quality gate',
+      );
+    }
+  }
+
+  // The bucket summary is the earliest exact settlement with a valid fit. This
+  // deterministic rule keeps headline horizons intuitive while the series API
+  // exposes every valid fit without collapsing them.
+  const primaryByBucket = new Map<ExpiryBucket, { key: string; bucket: ExpiryBucket; expiryMs: number; cons: MarketConstraint[] }>();
+  for (const b of ALL_BUCKETS) {
+    const candidates = [...series.values()]
+      .filter((g) => g.bucket === b && usableFitsBySeries.get(g.key) != null)
+      .sort((a, z) => a.expiryMs - z.expiryMs || z.cons.reduce((n, c) => n + c.weight, 0) - a.cons.reduce((n, c) => n + c.weight, 0));
+    if (candidates[0]) {
+      primaryByBucket.set(b, candidates[0]);
+      warmParams[b] = usableFitsBySeries.get(candidates[0].key)!.params;
     }
   }
 
@@ -103,7 +140,8 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
   const newPrevMids: Record<string, number> = {};
   for (const c of debiased) {
     newPrevMids[c.marketId] = c.pDebiased;
-    const fit = fits.get(c.expiryBucket);
+    const expiryMs = c.expiryMs ?? Math.round(nowMs + c.tauHours * 3_600_000);
+    const fit = usableFitsBySeries.get(exactSeriesKey(c.expiryBucket, expiryMs));
     const prevMid = prior.prevMids[c.marketId];
     if (!fit || prevMid == null) continue; // no baseline → no bar contribution
     entries.push({
@@ -121,18 +159,21 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
 
   // Module 5: assemble outputs; advance pre-tanh history for buckets with a fit.
   const preTanhHistory: AssetState['preTanhHistory'] = { ...prior.preTanhHistory };
-  const outputs: SentimentCoreOutput[] = ALL_BUCKETS.map((b) => {
-    const fit = fits.get(b) ?? null;
-    const cons = byBucket.get(b)!;
-    const history = prior.preTanhHistory[b] ?? [];
+  const preTanhHistoryBySeries: AssetState['preTanhHistoryBySeries'] = { ...prior.preTanhHistoryBySeries };
+  const seriesOutputs: SentimentCoreOutput[] = [...series.values()].sort((a, b) => a.expiryMs - b.expiryMs).map((group) => {
+    const candidate = fitsBySeries.get(group.key) ?? null;
+    const fit = usableFitsBySeries.get(group.key) ?? null;
+    const history = prior.preTanhHistoryBySeries[group.key] ?? [];
     const out = assembleBucketOutput({
       asset,
-      bucket: b,
+      bucket: group.bucket,
       fit,
+      fitCandidate: candidate,
       momentumZ: mo.momentumZ,
       repricingTotal: mo.repricingTotal,
       acceleration: mo.acceleration,
-      constraints: cons,
+      constraints: group.cons,
+      bucketMarketCount: byBucket.get(group.bucket)!.length,
       history,
       nowMs,
       cfg,
@@ -140,20 +181,30 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
     if (fit) {
       const { linear } = computeScore(fit.bias, mo.momentumZ, cfg);
       const cutoff = nowMs - cfg.score.changeHistoryDays * DAY_MS;
-      preTanhHistory[b] = [...history, { t: nowMs, linear }].filter((p) => p.t >= cutoff);
+      preTanhHistoryBySeries[group.key] = [...history, { t: nowMs, linear }].filter((p) => p.t >= cutoff);
     }
+    return out;
+  });
+
+  const outputs: SentimentCoreOutput[] = ALL_BUCKETS.map((b) => {
+    const primary = primaryByBucket.get(b);
+    if (!primary) return emptyOutputs(asset, nowMs).find((x) => x.bucket === b)!;
+    const out = seriesOutputs.find((x) => x.series_id === `${asset}:${primary.expiryMs}`)!;
+    preTanhHistory[b] = preTanhHistoryBySeries[primary.key] ?? [];
     return out;
   });
 
   // Volatility (v2): per-bucket, reading the same fits + debiased mids + delta
   // machinery. Advances its own per-bucket state (prev logits, EWMAs, histories).
   const volState: AssetState['volatility'] = { ...prior.volatility };
+  const volatilityBySeries: AssetState['volatilityBySeries'] = { ...prior.volatilityBySeries };
   const volatility: VolatilityOutput[] = ALL_BUCKETS.map((b) => {
-    const cons = byBucket.get(b)!;
-    const st = prior.volatility[b] ?? initVolBucketState();
+    const primary = primaryByBucket.get(b);
+    const cons = primary?.cons ?? [];
+    const st = primary ? (prior.volatilityBySeries[primary.key] ?? initVolBucketState()) : initVolBucketState();
     const { output, state: nextVol } = computeBucketVolatility({
       bucket: b,
-      fit: fits.get(b) ?? null,
+      fit: primary ? (usableFitsBySeries.get(primary.key) ?? null) : null,
       cons,
       spot,
       dS,
@@ -164,35 +215,49 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
       cfg,
     });
     volState[b] = nextVol;
+    if (primary) volatilityBySeries[primary.key] = nextVol;
     return output;
   });
 
   // Support & resistance (v2): per-bucket, stateless — reads the same debiased
   // constraints + fit, groups by expiry internally.
-  const levels: LevelsOutput[] = ALL_BUCKETS.map((b) =>
-    computeBucketLevels({ bucket: b, cons: byBucket.get(b)!, fit: fits.get(b) ?? null, spot, nowMs, cfg }),
-  );
+  const seriesLevels: LevelsOutput[] = [...series.values()].map((group) => ({
+    ...computeBucketLevels({ bucket: group.cons[0]!.expiryBucket, cons: group.cons, fit: usableFitsBySeries.get(group.key) ?? null, spot, nowMs, cfg }),
+    series_id: `${asset}:${group.expiryMs}`,
+  }));
+  const levels: LevelsOutput[] = ALL_BUCKETS.map((b) => {
+    const primary = primaryByBucket.get(b);
+    return primary
+      ? seriesLevels.find((level) => level.series_id === `${asset}:${primary.expiryMs}`)!
+      : computeBucketLevels({ bucket: b, cons: [], fit: null, spot, nowMs, cfg });
+  });
 
   const nextAssetState: AssetState = {
     warmParams,
     preTanhHistory,
     momentum,
     volatility: volState,
+    warmParamsBySeries,
+    preTanhHistoryBySeries,
+    volatilityBySeries,
     prevMids: newPrevMids,
     prevSpot: spot,
   };
   const state: SentimentCoreState = {
     ...input.state,
-    assets: { ...input.state.assets, [asset]: nextAssetState },
+    assets: { ...(input.state.assets ?? {}), [asset]: nextAssetState },
   };
 
-  return { outputs, headline: pickHeadline(outputs), volatility, levels, spot, state };
+  return { outputs, seriesOutputs, headline: pickHeadline(outputs), volatility, levels, seriesLevels, spot, state };
 }
 
 function emptyOutputs(asset: string, nowMs: number): SentimentCoreOutput[] {
   return ALL_BUCKETS.map((bucket) => ({
     asset,
     bucket,
+    series_id: null,
+    expires_at: null,
+    bucket_market_count: 0,
     score: null,
     label: null,
     bias: null,
@@ -204,9 +269,12 @@ function emptyOutputs(asset: string, nowMs: number): SentimentCoreOutput[] {
     conviction: 0,
     fit_rmse: null,
     n_markets: 0,
+    fit_diagnostics: null,
+    estimator_uncertainty: null,
     coverage: null,
-    deribit_divergence: null,
+    dispersion_gap: null,
     dislocations: [],
+    input_provenance: { source: 'polymarket_clob', observed_at: new Date(nowMs).toISOString(), constraint_count: 0, constraints: [] },
     changes: { '1h': null, '4h': null, '24h': null, trend_strength: 0 },
     distribution: null,
     ts: new Date(nowMs).toISOString(),
@@ -226,5 +294,6 @@ export function updateDebias(
   resolved: ResolvedSample[],
   cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
 ): SentimentCoreState {
-  return { ...state, debias: calibrateDebias(nearCertainty, resolved, cfg) };
+  const report = calibrateDebiasWithReport(nearCertainty, resolved, cfg);
+  return { ...state, debias: report.params, debiasMeta: report };
 }

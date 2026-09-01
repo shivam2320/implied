@@ -26,7 +26,6 @@ import {
   computeSmartMoneyTimeframes,
   leanLabel,
 } from '../../analytics/smartMoney.engine.js';
-import { buildTradeCandidates, type TradeCandidate } from '../../analytics/divergenceCandidates.engine.js';
 import { computeContagion } from '../../analytics/contagion.engine.js';
 import { computeNarrativeCorrelation } from '../../analytics/narrativeCorrelation.engine.js';
 
@@ -149,61 +148,6 @@ export function getSmartMoney(asset: string, horizon?: string) {
       );
     }
     return { ...sm, ...momentum, verdict, timeframes, horizon: horizonServed, available_horizons: available };
-  });
-}
-
-/** Trailing 24h spot return (%) for an asset, or null without two ticks. */
-async function trailingSpotReturnPct(asset: string): Promise<number | null> {
-  const now = await prisma.priceTick.findFirst({ where: { asset }, orderBy: { at: 'desc' }, select: { price: true } });
-  if (!now) return null;
-  const past = await prisma.priceTick.findFirst({
-    where: { asset, at: { lte: new Date(Date.now() - 24 * 3_600_000) } },
-    orderBy: { at: 'desc' },
-    select: { price: true },
-  });
-  if (!past || past.price <= 0) return null;
-  return ((now.price - past.price) / past.price) * 100;
-}
-
-/**
- * Divergences — trade candidates from spot, smart-money and narrative divergence
- * across all tracked assets, ranked by confidence.
- */
-export function getDivergences(opts: { asset?: string; limit: number }) {
-  const key = `cache:divergences:${hashParams(opts as unknown as Record<string, unknown>)}`;
-  return cached(key, TTL, async () => {
-    const rows = await prisma.assetAnalytics.findMany({
-      where: { sentimentScore: { not: null }, ...(opts.asset ? { asset: opts.asset } : {}) },
-      orderBy: [{ asset: 'asc' }, { marketCount: 'desc' }],
-    });
-    const seen = new Set<string>();
-    const perAsset = rows.filter((r) => (seen.has(r.asset) ? false : (seen.add(r.asset), true)));
-
-    const narrs = await prisma.narrative.findMany({
-      select: { key: true, label: true, momentum: true, aggregateProbability: true, affectedAssets: true },
-    });
-
-    const candidates: TradeCandidate[] = [];
-    for (const r of perAsset) {
-      const spotReturnPct = await trailingSpotReturnPct(r.asset);
-      const assetNarratives = narrs
-        .filter((n) => n.affectedAssets.includes(r.asset))
-        .map((n) => ({ key: n.key, label: n.label, momentum: n.momentum, aggregateProbability: n.aggregateProbability }));
-      candidates.push(
-        ...buildTradeCandidates({
-          asset: r.asset,
-          sentimentScore: r.sentimentScore ?? 0,
-          conviction: r.conviction ?? 0,
-          spotReturnPct,
-          smartMoneyGap: r.smartMoneyGap,
-          // Smart-money confidence isn't persisted; proxy from cohort presence.
-          smartMoneyConfidence: r.smartMoneySentiment != null ? 0.6 : 0,
-          narratives: assetNarratives,
-        }),
-      );
-    }
-    const sorted = candidates.sort((a, b) => b.confidence - a.confidence);
-    return { data: sorted.slice(0, opts.limit), meta: { total: sorted.length, limit: opts.limit } };
   });
 }
 

@@ -12,7 +12,7 @@ import { dirname } from 'node:path';
 import type { ExpiryBucket, MixtureParams } from './types.js';
 import type { MomentumState } from './momentum.js';
 import type { PreTanhPoint } from './score.js';
-import type { DebiasParams } from './debias.js';
+import type { DebiasCalibrationReport, DebiasParams } from './debias.js';
 import { coldDebiasParams } from './debias.js';
 import { initMomentumState } from './momentum.js';
 import type { VolBucketState } from './volatility.js';
@@ -22,6 +22,9 @@ export interface AssetState {
   preTanhHistory: Partial<Record<ExpiryBucket, PreTanhPoint[]>>;
   momentum: MomentumState;
   volatility: Partial<Record<ExpiryBucket, VolBucketState>>; // per-bucket vol state (Fix 4/8)
+  warmParamsBySeries: Record<string, MixtureParams>;
+  preTanhHistoryBySeries: Record<string, PreTanhPoint[]>;
+  volatilityBySeries: Record<string, VolBucketState>;
   prevMids: Record<string, number>; // marketId → last debiased mid (for ΔP)
   prevSpot: number | null; // last spot (for ΔS)
 }
@@ -29,18 +32,69 @@ export interface AssetState {
 export interface SentimentCoreState {
   assets: Record<string, AssetState>;
   debias: DebiasParams; // single log-odds expansion params (calibrated or cold-start)
+  debiasMeta?: DebiasCalibrationReport;
 }
 
 export function emptyAssetState(): AssetState {
-  return { warmParams: {}, preTanhHistory: {}, momentum: initMomentumState(), volatility: {}, prevMids: {}, prevSpot: null };
+  return { warmParams: {}, preTanhHistory: {}, momentum: initMomentumState(), volatility: {}, warmParamsBySeries: {}, preTanhHistoryBySeries: {}, volatilityBySeries: {}, prevMids: {}, prevSpot: null };
 }
 
 export function emptyState(): SentimentCoreState {
   return { assets: {}, debias: coldDebiasParams() };
 }
 
+function record(value: unknown): Record<string, unknown> {
+  return value != null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/**
+ * Upgrade a persisted state blob to the current shape. Redis/file state can
+ * outlive deployments, so newly-added state fields must never be assumed to be
+ * present just because TypeScript's compile-time interface contains them.
+ */
+export function normalizeSentimentCoreState(value: unknown): SentimentCoreState {
+  const raw = record(value);
+  const rawAssets = record(raw.assets);
+  const assets: Record<string, AssetState> = {};
+
+  for (const [asset, value] of Object.entries(rawAssets)) {
+    const current = record(value);
+    const base = emptyAssetState();
+    const rawMomentum = record(current.momentum);
+    assets[asset] = {
+      warmParams: record(current.warmParams) as AssetState['warmParams'],
+      preTanhHistory: record(current.preTanhHistory) as AssetState['preTanhHistory'],
+      momentum: {
+        ...base.momentum,
+        ...rawMomentum,
+        history: Array.isArray(rawMomentum.history) ? rawMomentum.history as MomentumState['history'] : [],
+      },
+      volatility: record(current.volatility) as AssetState['volatility'],
+      warmParamsBySeries: record(current.warmParamsBySeries) as AssetState['warmParamsBySeries'],
+      preTanhHistoryBySeries: record(current.preTanhHistoryBySeries) as AssetState['preTanhHistoryBySeries'],
+      volatilityBySeries: record(current.volatilityBySeries) as AssetState['volatilityBySeries'],
+      prevMids: record(current.prevMids) as AssetState['prevMids'],
+      prevSpot: typeof current.prevSpot === 'number' ? current.prevSpot : null,
+    };
+  }
+
+  const cold = coldDebiasParams();
+  const rawDebias = record(raw.debias);
+  return {
+    assets,
+    debias: {
+      alpha: typeof rawDebias.alpha === 'number' ? rawDebias.alpha : cold.alpha,
+      beta0: typeof rawDebias.beta0 === 'number' ? rawDebias.beta0 : cold.beta0,
+      beta1: typeof rawDebias.beta1 === 'number' ? rawDebias.beta1 : cold.beta1,
+    },
+    ...(raw.debiasMeta ? { debiasMeta: raw.debiasMeta as unknown as DebiasCalibrationReport } : {}),
+  };
+}
+
 export function getAssetState(state: SentimentCoreState, asset: string): AssetState {
-  return state.assets[asset] ?? emptyAssetState();
+  return normalizeSentimentCoreState(state).assets[asset] ?? emptyAssetState();
 }
 
 export interface StateStore {
@@ -64,7 +118,7 @@ export class JsonFileStateStore implements StateStore {
   load(): SentimentCoreState {
     if (!existsSync(this.path)) return emptyState();
     try {
-      return JSON.parse(readFileSync(this.path, 'utf8')) as SentimentCoreState;
+      return normalizeSentimentCoreState(JSON.parse(readFileSync(this.path, 'utf8')));
     } catch {
       return emptyState();
     }

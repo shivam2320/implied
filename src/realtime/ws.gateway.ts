@@ -2,17 +2,23 @@ import type { FastifyInstance } from 'fastify';
 import fp from 'fastify-plugin';
 import type { WebSocket } from '@fastify/websocket';
 import { onEvent, startEventSubscriber } from './eventBus.js';
-import { RealtimeEvents, type RealtimeEnvelope, type RealtimeEventName } from '../types/domain.js';
+import type { RealtimeEventName } from '../types/domain.js';
+import {
+  eventMatchesFilter,
+  normalizeSubscription,
+  PUBLIC_REALTIME_CHANNELS,
+  REALTIME_PROTOCOL_VERSION,
+} from './protocol.js';
 import { logger } from '../lib/logger.js';
 
 /**
  * WebSocket streaming gateway.
  *
  * Protocol (JSON text frames):
- *   → { "action": "subscribe",   "channels": ["signal.created"], "assets": ["BTC"] }
- *   → { "action": "unsubscribe", "channels": ["signal.created"] }
+ *   → { "action": "subscribe",   "channels": ["market.updated"], "assets": ["BTC"] }
+ *   → { "action": "unsubscribe", "channels": ["market.updated"] }
  *   → { "action": "ping" }
- *   ← { "event": "welcome", "data": { channels: [...] } }
+ *   ← { "event": "welcome", "data": { available_channels: [...] } }
  *   ← { "event": "market.updated", "data": {...}, "ts": "..." }
  *
  * A single in-process listener fans every bus event out to the subscribed
@@ -20,83 +26,90 @@ import { logger } from '../lib/logger.js';
  * a connection is O(1) and broadcasting is O(connections).
  */
 
-const ALL_CHANNELS: RealtimeEventName[] = Object.values(RealtimeEvents);
-
 interface Subscription {
   socket: WebSocket;
   channels: Set<RealtimeEventName>;
   assets: Set<string> | null; // null = all assets
+  alive: boolean;
+  closed: boolean;
 }
 
-const clients = new Set<Subscription>();
-
-function send(socket: WebSocket, payload: unknown): void {
-  if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(payload));
-}
-
-function matches(sub: Subscription, env: RealtimeEnvelope): boolean {
-  if (!sub.channels.has(env.event)) return false;
-  if (!sub.assets) return true;
-  const data = env.data as { asset?: string; assets?: string[]; affectedAssets?: string[] };
-  const evAssets = [data.asset, ...(data.assets ?? []), ...(data.affectedAssets ?? [])].filter(
-    Boolean,
-  ) as string[];
-  if (evAssets.length === 0) return true; // global events always pass
-  return evAssets.some((a) => sub.assets!.has(a));
+function send(socket: WebSocket, payload: unknown): boolean {
+  if (socket.readyState !== socket.OPEN) return false;
+  try {
+    socket.send(JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export const websocketGateway = fp(async function websocketGateway(app: FastifyInstance) {
+  // Keep client and listener ownership scoped to this Fastify instance. This
+  // prevents duplicate fanout after test rebuilds or development hot reloads.
+  const clients = new Set<Subscription>();
   startEventSubscriber();
 
   // Single global bus listener → fan out to matching clients.
-  onEvent('*', (env) => {
+  const stopFanout = onEvent('*', (env) => {
     for (const sub of clients) {
-      if (matches(sub, env)) send(sub.socket, env);
+      if (eventMatchesFilter(sub, env) && !send(sub.socket, env)) sub.socket.terminate();
     }
   });
 
-  // WS auth is commonly negotiated out-of-band; this build leaves the stream
-  // open (mark non-public + pass `?apiKey=` to enforce the auth hook instead).
+  // The stream carries public descriptive invalidations only. Metric values and
+  // history remain on authenticated HTTP endpoints.
   app.get('/ws/stream', { websocket: true, config: { public: true } }, (connection) => {
     // `connection` is the raw ws WebSocket in @fastify/websocket v11+.
     const socket = connection as unknown as WebSocket;
 
     const sub: Subscription = {
       socket,
-      channels: new Set(ALL_CHANNELS), // default: everything
+      channels: new Set(), // explicit subscribe required; never fan out everything
       assets: null,
+      alive: true,
+      closed: false,
     };
     clients.add(sub);
 
     send(socket, {
       event: 'welcome',
-      data: { channels: [...sub.channels], assets: 'all' },
+      data: {
+        protocol_version: REALTIME_PROTOCOL_VERSION,
+        available_channels: PUBLIC_REALTIME_CHANNELS,
+        subscribed_channels: [],
+        assets: 'all',
+        delivery: 'invalidation_only; refetch authenticated HTTP for metric values',
+      },
       ts: new Date().toISOString(),
     });
 
-    // Heartbeat so idle proxies don't drop the connection.
+    // Heartbeat plus liveness check: a peer that misses one complete interval is
+    // terminated rather than occupying the fanout set indefinitely.
     const heartbeat = setInterval(() => {
-      if (socket.readyState === socket.OPEN) socket.ping();
+      if (socket.readyState !== socket.OPEN) return;
+      if (!sub.alive) return socket.terminate();
+      sub.alive = false;
+      socket.ping();
     }, 30_000);
+    socket.on('pong', () => { sub.alive = true; });
 
     socket.on('message', (raw: Buffer) => {
-      let msg: { action?: string; channels?: string[]; assets?: string[] };
+      let msg: { action?: string; channels?: unknown; assets?: unknown };
       try {
         msg = JSON.parse(raw.toString());
       } catch {
-        return send(socket, { event: 'error', data: { message: 'invalid JSON' } });
+        return send(socket, { event: 'error', data: { reason_code: 'invalid_json', message: 'invalid JSON' }, ts: new Date().toISOString() });
       }
 
       switch (msg.action) {
         case 'subscribe': {
-          if (msg.channels?.length) {
-            sub.channels = new Set(
-              msg.channels.filter((c): c is RealtimeEventName =>
-                ALL_CHANNELS.includes(c as RealtimeEventName),
-              ),
-            );
+          const normalized = normalizeSubscription(msg);
+          if (!normalized.ok) {
+            return send(socket, { event: 'error', data: normalized, ts: new Date().toISOString() });
           }
-          sub.assets = msg.assets?.length ? new Set(msg.assets.map((a) => a.toUpperCase())) : null;
+          sub.channels = normalized.channels;
+          sub.assets = normalized.assets;
           send(socket, {
             event: 'subscribed',
             data: { channels: [...sub.channels], assets: sub.assets ? [...sub.assets] : 'all' },
@@ -105,19 +118,28 @@ export const websocketGateway = fp(async function websocketGateway(app: FastifyI
           break;
         }
         case 'unsubscribe': {
-          for (const c of msg.channels ?? []) sub.channels.delete(c as RealtimeEventName);
-          send(socket, { event: 'unsubscribed', data: { channels: [...sub.channels] } });
+          if (!Array.isArray(msg.channels)) {
+            return send(socket, { event: 'error', data: { reason_code: 'channels_required', message: 'unsubscribe requires a channels array' }, ts: new Date().toISOString() });
+          }
+          for (const channel of msg.channels) {
+            if (typeof channel === 'string' && PUBLIC_REALTIME_CHANNELS.includes(channel as RealtimeEventName)) {
+              sub.channels.delete(channel as RealtimeEventName);
+            }
+          }
+          send(socket, { event: 'unsubscribed', data: { channels: [...sub.channels] }, ts: new Date().toISOString() });
           break;
         }
         case 'ping':
           send(socket, { event: 'pong', data: {}, ts: new Date().toISOString() });
           break;
         default:
-          send(socket, { event: 'error', data: { message: `unknown action: ${msg.action}` } });
+          send(socket, { event: 'error', data: { reason_code: 'unknown_action', message: `unknown action: ${msg.action}` }, ts: new Date().toISOString() });
       }
     });
 
     const cleanup = () => {
+      if (sub.closed) return;
+      sub.closed = true;
       clearInterval(heartbeat);
       clients.delete(sub);
     };
@@ -129,6 +151,7 @@ export const websocketGateway = fp(async function websocketGateway(app: FastifyI
   });
 
   app.addHook('onClose', async () => {
+    stopFanout();
     for (const sub of clients) sub.socket.close();
     clients.clear();
   });

@@ -8,9 +8,9 @@ import type {
 
 /** The market structure discriminated union (mirrors `Market.structure` JSON). */
 export type MarketStructure =
-  | { kind: 'UP_DOWN'; direction: 'up' | 'down'; windowHours: number }
+  | { kind: 'UP_DOWN'; direction: 'up' | 'down'; windowHours: number; windowMinutes?: number }
   | { kind: 'PRICE_RANGE'; lower: number | null; upper: number | null }
-  | { kind: 'HIT_PRICE'; strike: number; comparator: 'gte' | 'lte' }
+  | { kind: 'HIT_PRICE'; strike: number; comparator: 'gte' | 'lte'; basis?: 'terminal' | 'touch' }
   | { kind: 'EVENT'; event: string }
   | { kind: 'UNKNOWN' };
 
@@ -35,9 +35,25 @@ export interface NormalizedMarket {
   rawProbability: number | null;
   volumeUsd: number;
   liquidityUsd: number;
+  /** YES outcome token used by Polymarket's CLOB. */
+  clobTokenId: string | null;
+  /** Beginning of the contract's measurement window, not market creation time. */
+  observationStartedAt: Date | null;
+  /** Exact reference fixed by the contract's named resolution source. */
+  referencePrice: number | null;
+  referenceSource: string | null;
+  referenceWindowSeconds: number | null;
+  referenceObservedAt: Date | null;
+  barrierState: 'verified_not_hit' | 'hit' | null;
+  barrierCheckedThrough: Date | null;
+  barrierExtremePrice: number | null;
+  barrierHitAt: Date | null;
   expiresAt: Date | null;
   bestBid: number | null;
   bestAsk: number | null;
+  /** Executable YES-book notional within one cent of the best quotes. */
+  depthWithin1cUsd: number | null;
+  bookUpdatedAt: Date | null;
 }
 
 /** A single point on a probability-vs-price distribution curve. */
@@ -95,8 +111,8 @@ export interface BreakoutResult {
 
 /** Internal event names emitted on the realtime bus and over websockets. */
 export const RealtimeEvents = {
+  MeasurementsUpdated: 'measurements.updated',
   MarketUpdated: 'market.updated',
-  SignalCreated: 'signal.created',
   VolatilityChanged: 'volatility.changed',
   NarrativeShifted: 'narrative.shifted',
   RegimeChanged: 'regime.changed',
@@ -106,8 +122,26 @@ export const RealtimeEvents = {
 
 export type RealtimeEventName = (typeof RealtimeEvents)[keyof typeof RealtimeEvents];
 
-export interface RealtimeEnvelope<T = unknown> {
-  event: RealtimeEventName;
-  data: T;
+export interface RealtimeEventPayloadMap {
+  'measurements.updated': {
+    asset: string;
+    observedAt: string;
+    modelVersion: string;
+    seriesIds: string[];
+    reason: 'canonical_cycle_completed';
+  };
+  'market.updated': { id: string; externalId: string; asset: string | null; probability: number | null };
+  'volatility.changed': { asset: string; horizon: string; from: string; to: string; volatilityScore: number };
+  'narrative.shifted': { key: string; label: string; aggregateProbability: number; momentum: number; direction: 'rising' | 'falling'; affectedAssets: string[] };
+  'regime.changed': { regime: string; riskOnScore: number; riskOffScore: number; from: string | null };
+  'surprise.detected': { id: string; asset: string | null; probability: number | null; delta: number };
+  'distribution.shifted': { asset: string; horizon: string; signal: string; shiftPct: number | null; velocity: number | null };
+}
+
+export interface RealtimeEnvelope<E extends RealtimeEventName = RealtimeEventName> {
+  version: 1;
+  id: string;
+  event: E;
+  data: RealtimeEventPayloadMap[E];
   ts: string; // ISO timestamp
 }

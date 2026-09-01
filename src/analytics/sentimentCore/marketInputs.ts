@@ -3,7 +3,7 @@
  *
  * Turns raw markets (metadata + order book) into `MarketConstraint`s the fit
  * consumes: extracts the book mid, applies staleness/spread/expiry exclusions,
- * classifies each market (UP_DOWN / ABOVE / RANGE / DIP / EXCLUDED), computes the
+ * classifies each market (UP_DOWN / ABOVE / TOUCH_UP / RANGE / DIP / EXCLUDED), computes the
  * per-market weight, and de-duplicates negRisk-grouped listings.
  */
 import { parseMoney } from '../../ingestion/categorizer.js';
@@ -69,7 +69,7 @@ interface StrikeExtraction {
   strikes: number[];
   bullishSign: 1 | -1 | 0;
   /** How to derive pRaw (fit convention) from the book mid. */
-  flipToUp: boolean; // UP_DOWN "down" quote → 1 − mid
+  flipToUp: boolean; // terminal-below / UP_DOWN-down quote → terminal-up convention
 }
 
 /** Parse the first / all $-strikes out of a title. */
@@ -126,24 +126,29 @@ export function classify(
     return { kind: 'UP_DOWN', strikes: [sessionOpenPrice], bullishSign: 1, flipToUp: isDown };
   }
 
-  // DIP: a below-spot barrier ("dip/touch/fall/drop to $K", K < spot).
-  const dipMatch = lower.match(
-    new RegExp(`(?:dip|touch|fall|drop|sink|decline|reach)\\w*\\s+(?:to\\s+|of\\s+)?${DOLLAR}`, 'i'),
-  );
-  if (/\b(dip|touch|fall|drop|sink)\b/.test(lower) && dipMatch) {
-    const k = parseMoney(dipMatch[1]!);
-    if (k != null && k < spot) {
-      return { kind: 'DIP', strikes: [k], bullishSign: -1, flipToUp: false };
-    }
+  // Terminal threshold markets are about S_T, so an explicit below quote can be
+  // complemented into the ABOVE convention. This is invalid for touch events.
+  const terminalBelow = lower.match(new RegExp(`(?:below|under)\\w*\\s+${DOLLAR}`, 'i'));
+  if (terminalBelow) {
+    const k = parseMoney(terminalBelow[1]!);
+    if (k != null) return { kind: 'ABOVE', strikes: [k], bullishSign: 1, flipToUp: true };
   }
 
-  // ABOVE: "above/reach/hit/over/exceed $K".
-  const aboveMatch = lower.match(
-    new RegExp(`(?:above|reach|hit|over|exceed|surpass|cross|climb|rise|top)\\w*\\s+(?:to\\s+|of\\s+)?${DOLLAR}`, 'i'),
-  );
-  if (aboveMatch) {
-    const k = parseMoney(aboveMatch[1]!);
+  const terminalAbove = lower.match(new RegExp(`(?:above|over)\\w*\\s+${DOLLAR}`, 'i'));
+  if (terminalAbove) {
+    const k = parseMoney(terminalAbove[1]!);
     if (k != null) return { kind: 'ABOVE', strikes: [k], bullishSign: 1, flipToUp: false };
+  }
+
+  // Barrier event: "reach/hit/touch/cross $K by expiry". Direction comes from
+  // strike versus spot. It must never be complemented into a terminal quote.
+  const touch = lower.match(
+    new RegExp(`(?:dip|touch|fall|drop|sink|decline|reach|hit|exceed|surpass|cross|climb|rise|top)\\w*\\s+(?:to\\s+|of\\s+)?${DOLLAR}`, 'i'),
+  );
+  if (touch) {
+    const k = parseMoney(touch[1]!);
+    if (k != null && k > spot) return { kind: 'TOUCH_UP', strikes: [k], bullishSign: 1, flipToUp: false };
+    if (k != null && k < spot) return { kind: 'DIP', strikes: [k], bullishSign: -1, flipToUp: false };
   }
 
   return null;
@@ -179,6 +184,11 @@ export function buildConstraints(input: BuildConstraintsInput): MarketConstraint
 
     const cls = classify(raw.title, raw.description, spot, tauHours, raw.sessionOpenPrice, cfg);
     if (!cls) continue;
+    // A touch quote is conditional on the barrier not having fired already.
+    // Use it only after checking the full named-source path through the latest
+    // completed candle. Unknown and already-hit paths cannot constrain a future
+    // first-passage distribution.
+    if ((cls.kind === 'TOUCH_UP' || cls.kind === 'DIP') && raw.barrierState !== 'verified_not_hit') continue;
 
     const pRaw = cls.flipToUp ? 1 - q.mid : q.mid;
     if (!(pRaw >= 0 && pRaw <= 1)) continue;
@@ -196,10 +206,20 @@ export function buildConstraints(input: BuildConstraintsInput): MarketConstraint
       weight,
       tauYears: tauMs / YEAR_MS,
       tauHours,
+      expiryMs: raw.expiryMs,
       expiryBucket: bucketForDays(days, cfg),
       depthUsd: raw.book.depthWithin1cUsd,
       oiUsd: raw.book.oiUsd,
       bullishSign: cls.bullishSign,
+      nativeP: q.mid,
+      complemented: cls.flipToUp,
+      bestBid: raw.book.bestBid ?? undefined,
+      bestAsk: raw.book.bestAsk ?? undefined,
+      spread: q.spread,
+      quoteObservedAtMs: raw.book.lastUpdateMs,
+      referenceSource: raw.referenceSource ?? null,
+      referenceObservedAtMs: raw.referenceObservedAtMs ?? null,
+      barrierCheckedThroughMs: raw.barrierCheckedThroughMs ?? null,
     });
   }
 

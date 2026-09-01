@@ -31,15 +31,8 @@ const LABELS: Record<string, string> = {
   VERY_LOW: 'Very Low', LOW: 'Low', NORMAL: 'Normal', MODERATE: 'Moderate', ELEVATED: 'Elevated', HIGH: 'High', EXTREME: 'Extreme',
   EXPANSION: 'Expanding', COMPRESSION: 'Compressing', STABLE: 'Stable',
   UPSIDE: 'Upside', DOWNSIDE: 'Downside', BALANCED: 'Balanced',
-  SMART_BULLISH_DIVERGENCE: 'Smart Money Bullish', SMART_BEARISH_DIVERGENCE: 'Smart Money Bearish', ALIGNED: 'Aligned',
-  BULLISH_DIVERGENCE: 'Bullish Divergence', BEARISH_DIVERGENCE: 'Bearish Divergence',
-  VOLATILITY_EXPANSION: 'Volatility Expansion', VOLATILITY_COMPRESSION: 'Volatility Compression',
-  BREAKOUT_MOMENTUM: 'Breakout Momentum', NARRATIVE_ACCELERATION: 'Narrative Acceleration',
-  PM_BULLISH_SPOT_FLAT: 'Markets bullish · spot flat', PM_BULLISH_SPOT_FALLING: 'Markets bullish · spot falling',
-  PM_BEARISH_SPOT_FLAT: 'Markets bearish · spot flat', PM_BEARISH_SPOT_RISING: 'Markets bearish · spot rising',
-  SMART_MONEY_BULLISH: 'Smart money loading up', SMART_MONEY_BEARISH: 'Smart money selling',
-  NARRATIVE_AHEAD_OF_SPOT: 'Narrative ahead of spot',
-  'market.updated': 'Market update', 'signal.created': 'New signal', 'volatility.changed': 'Volatility regime',
+  SMART_BULLISH_DIVERGENCE: 'Large-holder allocation higher', SMART_BEARISH_DIVERGENCE: 'Large-holder allocation lower', ALIGNED: 'Similar allocation',
+  'market.updated': 'Market update', 'measurements.updated': 'Measurements updated', 'volatility.changed': 'Repricing-state update',
   'narrative.shifted': 'Narrative shift', 'regime.changed': 'Regime change', 'distribution.shifted': 'Distribution shift',
   decent: 'Decent', strong: 'Strong', very_strong: 'Very Strong',
 };
@@ -50,12 +43,4 @@ export function hz(s: any): string {
   if (LABELS[k]) return LABELS[k];
   if (LABELS[k.toUpperCase()]) return LABELS[k.toUpperCase()];
   return k.toLowerCase().replace(/[._]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
-export function band(x: any): string {
-  if (x == null) return '—';
-  if (x < 25) return 'Weak';
-  if (x < 50) return 'Moderate';
-  if (x < 75) return 'Strong';
-  return 'Very Strong';
 }
