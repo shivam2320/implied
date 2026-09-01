@@ -71,6 +71,49 @@ export function marketDeltaLogit(
   return ((lUp - lDown) / (2 * bump * spot)) * tauCorrection(c.tauHours, cfg);
 }
 
+/**
+ * Counterfactual probability move caused by spot alone over a finite interval.
+ *
+ * The previous return-distribution shape is frozen, while its terminal-price
+ * distribution is translated by ln(toSpot / fromSpot). This is the finite-move
+ * counterpart of `marketDelta * dS`: it preserves curvature for digital/range
+ * payoffs and also passes both spot endpoints to path-dependent quote functions.
+ * No live call site uses this yet; it is exported for champion/challenger replay.
+ */
+export function marketExactSpotMove(
+  c: MarketConstraint,
+  params: MixtureParams,
+  fromSpot: number,
+  toSpot: number,
+  cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
+): number {
+  if (!(fromSpot > 0) || !(toSpot > 0)) return NaN;
+  if (fromSpot === toSpot) return 0;
+  const shift = Math.log(toSpot / fromSpot);
+  const translated = { ...params, mu1: params.mu1 + shift, mu2: params.mu2 + shift };
+  const fromQuote = modelQuote(c, params, fromSpot);
+  const toQuote = modelQuote(c, translated, toSpot);
+  return (toQuote - fromQuote) * tauCorrection(c.tauHours, cfg);
+}
+
+/** Log-odds version of `marketExactSpotMove`, used by residual validation. */
+export function marketExactSpotMoveLogit(
+  c: MarketConstraint,
+  params: MixtureParams,
+  fromSpot: number,
+  toSpot: number,
+  cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
+): number {
+  if (!(fromSpot > 0) || !(toSpot > 0)) return NaN;
+  if (fromSpot === toSpot) return 0;
+  const eps = cfg.debias.logitEps;
+  const shift = Math.log(toSpot / fromSpot);
+  const translated = { ...params, mu1: params.mu1 + shift, mu2: params.mu2 + shift };
+  const fromLogit = logit(clamp(modelQuote(c, params, fromSpot), eps, 1 - eps));
+  const toLogit = logit(clamp(modelQuote(c, translated, toSpot), eps, 1 - eps));
+  return (toLogit - fromLogit) * tauCorrection(c.tauHours, cfg);
+}
+
 /** One market's data for a single bar. */
 export interface MarketBarEntry {
   weight: number;
