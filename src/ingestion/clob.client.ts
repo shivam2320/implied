@@ -19,7 +19,11 @@ export interface ClobBook {
   bestBid: number;
   bestAsk: number;
   depthWithin1cUsd: number;
+  bidDepthWithin1cUsd: number;
+  askDepthWithin1cUsd: number;
   updatedAt: Date;
+  receivedAt: Date;
+  observedAtSource: 'exchange' | 'received_fallback';
 }
 
 const DEPTH_BAND = 0.01;
@@ -30,11 +34,18 @@ function finiteNumber(value: string | number | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function timestampDate(value: string | number | undefined, fallbackMs: number): Date {
-  const n = finiteNumber(value);
-  if (n == null || n <= 0) return new Date(fallbackMs);
-  // Current CLOB responses use epoch milliseconds; accept seconds defensively.
-  return new Date(n < 1e12 ? n * 1000 : n);
+function timestampDate(
+  value: string | number | undefined,
+  fallbackMs: number,
+): { at: Date; source: ClobBook['observedAtSource'] } {
+  const numeric = finiteNumber(value);
+  const parsedMs = numeric != null && numeric > 0
+    ? (numeric < 1e12 ? numeric * 1000 : numeric)
+    : typeof value === 'string' ? Date.parse(value) : NaN;
+  if (!Number.isFinite(parsedMs) || parsedMs <= 0 || parsedMs > fallbackMs + 5 * 60_000) {
+    return { at: new Date(fallbackMs), source: 'received_fallback' };
+  }
+  return { at: new Date(parsedMs), source: 'exchange' };
 }
 
 /** Parse and validate one YES-token book. Exported for deterministic unit tests. */
@@ -58,13 +69,18 @@ export function parseClobBook(raw: RawBook, tokenId: string, receivedAtMs = Date
   const askDepth = asks
     .filter((l) => l.price <= bestAsk + DEPTH_BAND + 1e-12)
     .reduce((sum, l) => sum + l.price * l.size, 0);
+  const observed = timestampDate(raw.timestamp, receivedAtMs);
 
   return {
     tokenId,
     bestBid,
     bestAsk,
     depthWithin1cUsd: bidDepth + askDepth,
-    updatedAt: timestampDate(raw.timestamp, receivedAtMs),
+    bidDepthWithin1cUsd: bidDepth,
+    askDepthWithin1cUsd: askDepth,
+    updatedAt: observed.at,
+    receivedAt: new Date(receivedAtMs),
+    observedAtSource: observed.source,
   };
 }
 

@@ -53,7 +53,11 @@ export interface NormalizedMarket {
   bestAsk: number | null;
   /** Executable YES-book notional within one cent of the best quotes. */
   depthWithin1cUsd: number | null;
+  bidDepthWithin1cUsd: number | null;
+  askDepthWithin1cUsd: number | null;
   bookUpdatedAt: Date | null;
+  bookReceivedAt: Date | null;
+  bookObservedAtSource: 'exchange' | 'received_fallback' | null;
 }
 
 /** A single point on a probability-vs-price distribution curve. */

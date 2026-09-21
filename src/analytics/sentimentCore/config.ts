@@ -77,6 +77,8 @@ export interface SentimentCoreConfig {
     maxBeta1: number; // cap on the fitted β1
   };
   momentum: {
+    residualMethod: 'linear_current_fit' | 'exact_previous_fit'; // beta challenger; linear remains the rollback/fallback
+    timeCounterfactual: 'off' | 'frozen_diffusion'; // candidate only; off until out-of-sample validation
     spotBump: number; // ±fraction bump for the finite-difference delta
     tauFadeHours: number; // markets fade over this horizon (tau/hours, capped at 1)
     ewmaHalflifeMin: number; // momentum EWMA halflife
@@ -207,6 +209,14 @@ export const defaultSentimentCoreConfig: SentimentCoreConfig = {
     maxBeta1: 3,
   },
   momentum: {
+    // Beta residual: freeze the previous accepted surface and reprice the full
+    // finite spot move. The pipeline falls back to linear_current_fit until a
+    // previous surface/spot exists, so cold starts remain safe.
+    residualMethod: 'exact_previous_fit',
+    // Part B candidate. `frozen_diffusion` shrinks the previous fitted return
+    // distribution from the previous remaining horizon to the current horizon.
+    // Keep off until its clock-only validation beats the spot-only counterfactual.
+    timeCounterfactual: 'off',
     spotBump: 0.0025,
     tauFadeHours: 6,
     ewmaHalflifeMin: 90,
@@ -217,7 +227,9 @@ export const defaultSentimentCoreConfig: SentimentCoreConfig = {
     accelFastMin: 90,
     accelSlowMin: 480,
     barMinutes: 5,
-    // Near-expiry delta correction. Bump-and-reprice is measurably too steep close to
+    // Near-expiry correction for the legacy LINEAR fallback only. Exact previous-fit
+    // repricing is a pure frozen-surface counterfactual and does not use this
+    // historical scaling. Bump-and-reprice is measurably too steep close to
     // expiry: the real price→odds slope divided by curve delta is ~0.71 inside 6h but
     // ~0.99 beyond a day. delta is multiplied by 1 − a·exp(−tauHours/bHours), which is
     // ~1 far from expiry so long-horizon deltas are left alone. Fitted on Sep 2025–Apr
@@ -288,4 +300,4 @@ export function resolveConfig(override?: DeepPartial<SentimentCoreConfig>): Sent
 export type DeepPartial<T> = { [P in keyof T]?: Partial<T[P]> };
 
 /** Bump whenever the fitted-distribution mathematics or output semantics change. */
-export const IMPLIED_MODEL_VERSION = 'adaptive-lognormal-first-passage-identified@7';
+export const IMPLIED_MODEL_VERSION = 'adaptive-lognormal-first-passage-identified@8';

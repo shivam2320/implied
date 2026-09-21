@@ -14,6 +14,7 @@ import { logger } from '../lib/logger.js';
 export interface SpotPrice {
   asset: string;
   price: number;
+  receivedAt: Date;
 }
 
 async function fetchOne(asset: string): Promise<SpotPrice | null> {
@@ -30,7 +31,7 @@ async function fetchOne(asset: string): Promise<SpotPrice | null> {
     const body = (await res.json()) as { data?: { amount?: string } };
     const amount = body.data?.amount ? parseFloat(body.data.amount) : NaN;
     if (!Number.isFinite(amount)) return null;
-    return { asset, price: amount };
+    return { asset, price: amount, receivedAt: new Date() };
   } catch (err) {
     logger.warn({ asset, err: (err as Error).message }, 'spot price fetch failed');
     return null;

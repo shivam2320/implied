@@ -14,7 +14,7 @@ import type { RawMarket, SpotReader, VolReader, RealizedVolReader } from './sour
 import { buildConstraints } from './marketInputs.js';
 import { applyDebias, calibrateDebiasWithReport, coldDebiasParams, type YieldSample, type ResolvedSample } from './debias.js';
 import { fitBucket, isFitUsable } from './distribution.js';
-import { marketDelta, barAggregate, updateMomentum, momentumOutput, type MarketBarEntry } from './momentum.js';
+import { marketDelta, marketExactSpotMove, marketExactSpotTimeMove, barAggregate, updateMomentum, momentumOutput, type MarketBarEntry } from './momentum.js';
 import { assembleBucketOutput, computeScore, pickHeadline, type SentimentCoreOutput } from './score.js';
 import { computeBucketVolatility, initVolBucketState, type VolatilityOutput } from './volatility.js';
 import { computeBucketLevels, type LevelsOutput } from './levels.js';
@@ -136,19 +136,35 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
 
   // Module 4: one momentum bar vs the previous persisted mids/spot.
   const dS = prior.prevSpot == null ? 0 : spot - prior.prevSpot;
+  const elapsedHours = prior.momentum.lastBarMs == null
+    ? 0
+    : Math.max(0, (nowMs - prior.momentum.lastBarMs) / 3_600_000);
   const entries: MarketBarEntry[] = [];
   const newPrevMids: Record<string, number> = {};
   for (const c of debiased) {
     newPrevMids[c.marketId] = c.pDebiased;
     const expiryMs = c.expiryMs ?? Math.round(nowMs + c.tauHours * 3_600_000);
     const fit = usableFitsBySeries.get(exactSeriesKey(c.expiryBucket, expiryMs));
+    const previousFit = prior.warmParamsBySeries[exactSeriesKey(c.expiryBucket, expiryMs)];
     const prevMid = prior.prevMids[c.marketId];
     if (!fit || prevMid == null) continue; // no baseline → no bar contribution
+    const useExact = cfg.momentum.residualMethod === 'exact_previous_fit' &&
+      previousFit != null && prior.prevSpot != null && prior.prevSpot > 0;
+    const useTimeCounterfactual = useExact &&
+      cfg.momentum.timeCounterfactual === 'frozen_diffusion' && elapsedHours > 0;
     entries.push({
       weight: c.weight,
       tauHours: c.tauHours,
       bullishSign: c.bullishSign,
       deltaI: marketDelta(c, fit.params, spot, cfg),
+      ...(useExact ? {
+        mechanicalMove: useTimeCounterfactual
+          ? marketExactSpotTimeMove(
+            c, previousFit, prior.prevSpot!, spot,
+            c.tauHours + elapsedHours, c.tauHours,
+          )
+          : marketExactSpotMove(c, previousFit, prior.prevSpot!, spot, cfg),
+      } : {}),
       dP: c.pDebiased - prevMid,
       dS,
     });

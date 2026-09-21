@@ -179,3 +179,44 @@ Note: `scripts/replay-fit.ts` in production parses these CSVs by **positional in
 against an older column layout and is stale w.r.t. the current header. The extractor
 here parses by header name instead. That is a production bug, not a research one — it is
 left untouched, and flagged only.
+
+## Study 5 — frozen-surface exact repricing and pass-through
+
+`extract_counterfactual.ts` compares the shipped current-fit linear delta with a
+point-in-time previous-fit linear delta and a finite-move exact reprice. The output is
+gzip-compressed because the full common replay exceeds the host's 4 GiB single-file
+limit. `counterfactual_validation.py` fits pass-through only on the pre-May training
+period and scores the untouched May–July holdout with event-clustered bootstrap CIs.
+
+See [`COUNTERFACTUAL_VALIDATION.md`](COUNTERFACTUAL_VALIDATION.md) for commands, the
+locked result, failed production gates, and required next data collection.
+
+## Study 6 — event-time quote collection and response kernels
+
+The next phase records every distinct polled CLOB event in `ClobQuoteObservation`,
+separating the exchange timestamp, local HTTP receipt, and database persistence clocks.
+Bid-side and ask-side depth are retained separately. Coinbase spot samples use their
+actual HTTP receipt time. This is shadow data: live residual/momentum is unchanged.
+
+```bash
+# Export quote, spot and prior-fit streams.
+pnpm exec tsx research/src/export_event_time.ts research/data/event_time BTC 2026-09-01
+
+# Fail-closed data-readiness gate.
+research/.venv/bin/python research/src/event_time_readiness.py \
+  research/data/event_time research/data/event_time.readiness.json
+
+# Estimate cumulative 1/2/5/15/30/60-minute response only after readiness passes.
+research/.venv/bin/python research/src/event_time_response.py \
+  research/data/event_time research/data/event_time.response.json
+```
+
+The response study uses the latest prior exact-settlement fit, exact frozen-surface
+repricing, and the existing tau correction. It supports terminal HIT_PRICE, PRICE_RANGE,
+and officially anchored UP_DOWN contracts. Touch/dip contracts remain excluded.
+
+Initial collection smoke test: 462 BTC quote rows across 160 markets; 100% valid books,
+100% exchange timestamps, zero duplicate event keys, 2.9s median source latency, 100%
+spot matching within 90s, and 16.3s p99 spot offset. The estimator correctly remains
+locked because only 41 minutes of data exist; promotion requires >=100k quotes and 28
+days in addition to the quality gates.

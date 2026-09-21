@@ -112,6 +112,8 @@ model Market {
   bestAsk          Float?
   depthWithin1cUsd Float?
   bookUpdatedAt    DateTime?
+  // Receipt time is distinct from the exchange timestamp above.
+  bookReceivedAt   DateTime?
 
   // Contract measurement anchor. For UP_DOWN, analytics may only consume an
   // official reference price from the resolution source named in the rules.
@@ -154,6 +156,7 @@ model Market {
   updatedAt      DateTime @updatedAt
 
   snapshots MarketSnapshot[]
+  quoteObservations ClobQuoteObservation[]
 
   @@index([asset, status])
   @@index([category, status])
@@ -201,6 +204,33 @@ model MarketSnapshot {
 
   @@index([marketId, capturedAt])
   @@index([capturedAt])
+}
+
+// Research-grade CLOB observations with exchange, receipt, and persistence clocks.
+// This table is shadow data only and does not power live metrics.
+model ClobQuoteObservation {
+  id       String @id @default(cuid())
+  marketId String
+  market   Market @relation(fields: [marketId], references: [id], onDelete: Cascade)
+
+  tokenId String
+  bestBid Float
+  bestAsk Float
+  midpoint Float
+  spread Float
+  bidDepthWithin1cUsd Float
+  askDepthWithin1cUsd Float
+  depthWithin1cUsd Float
+
+  observedAt DateTime
+  receivedAt DateTime
+  persistedAt DateTime @default(now())
+  observedAtSource String
+
+  @@unique([marketId, observedAt, observedAtSource])
+  @@index([marketId, observedAt])
+  @@index([observedAt])
+  @@index([receivedAt])
 }
 
 // ─── Per-asset rolled-up analytics (one current row per asset+horizon) ──────────

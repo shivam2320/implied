@@ -222,7 +222,11 @@ export function normalizeMarket(raw: RawPolymarketMarket): NormalizedMarket | nu
     bestBid: raw.bestBid ?? null,
     bestAsk: raw.bestAsk ?? null,
     depthWithin1cUsd: null,
+    bidDepthWithin1cUsd: null,
+    askDepthWithin1cUsd: null,
     bookUpdatedAt: null,
+    bookReceivedAt: null,
+    bookObservedAtSource: null,
   };
 }
 
