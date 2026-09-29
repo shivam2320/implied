@@ -17,3 +17,5 @@ coverage/
 .kamal/secrets
 .env.deploy
 monitoring/.env
+
+research/
