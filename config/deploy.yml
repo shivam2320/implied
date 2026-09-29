@@ -2,18 +2,12 @@ service: implied
 
 image: implied
 
+primary_role: api
+
 servers:
-  web:
-    hosts:
-      - 35.200.174.138
-    cmd: pnpm --dir dashboard start
-    env:
-      clear:
-        API_ORIGIN: https://implied.osirislabs.xyz
-        OTEL_SERVICE_NAME: implied-dashboard
   api:
     hosts:
-      - 35.200.174.138
+      - 34.93.116.156
     cmd: node dist/src/server.js
     env:
       clear:
@@ -22,22 +16,13 @@ servers:
       ssl: true
       host: implied.osirislabs.xyz
       app_port: 4000
-      path_prefixes:
-        - /v1
-        - /ws
-        - /health
-        - /ready
-        - /metrics
-        - /docs
-        - /system
-      strip_path_prefix: false
       healthcheck:
         path: /ready
         interval: 5
         timeout: 10
   worker:
     hosts:
-      - 35.200.174.138
+      - 34.93.116.156
     cmd: node dist/src/queue/worker.entry.js
     proxy: false
     env:
@@ -47,22 +32,11 @@ servers:
 ssh:
   user: deploy
 
-proxy:
-  ssl: true
-  host: implied.osirislabs.xyz
-  app_port: 3000
-  healthcheck:
-    path: /
-    interval: 5
-    timeout: 10
-
 registry:
   server: localhost:5555
 
 builder:
   arch: amd64
-  secrets:
-    - NEXT_PUBLIC_API_KEY
 
 env:
   clear:
@@ -93,6 +67,7 @@ env:
     HOLDERS_ERROR_RETRY_MS: "120000"
     HOLDERS_SYNC_BATCH: "40"
     HOLDERS_SYNC_CONCURRENCY: "6"
+    INGESTION_SOURCE: real
     INGESTION_POLL_INTERVAL_MS: "30000"
     ANALYTICS_INTERVAL_MS: "60000"
     RATE_LIMIT_MAX: "300"
@@ -107,14 +82,14 @@ aliases:
 accessories:
   redis:
     image: redis:8-alpine
-    host: 35.200.174.138
+    host: 34.93.116.156
     cmd: redis-server --appendonly yes
     directories:
       - data:/data
 
   prometheus:
     image: prom/prometheus:v3.13.0
-    host: 35.200.174.138
+    host: 34.93.116.156
     port: "127.0.0.1:9090:9090"
     cmd: --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=15d --web.enable-lifecycle
     options:
@@ -127,7 +102,7 @@ accessories:
 
   loki:
     image: grafana/loki:3.7.3
-    host: 35.200.174.138
+    host: 34.93.116.156
     cmd: -config.file=/etc/loki/loki-config.yml
     files:
       - monitoring/loki/loki-config.yml:/etc/loki/loki-config.yml
@@ -136,7 +111,7 @@ accessories:
 
   tempo:
     image: grafana/tempo:2.8.2
-    host: 35.200.174.138
+    host: 34.93.116.156
     cmd: -config.file=/etc/tempo/tempo.yml
     files:
       - monitoring/tempo/tempo.yml:/etc/tempo/tempo.yml
@@ -145,7 +120,7 @@ accessories:
 
   grafana:
     image: grafana/grafana:13.1.0
-    host: 35.200.174.138
+    host: 34.93.116.156
     port: "127.0.0.1:3000:3000"
     env:
       clear:
@@ -168,7 +143,7 @@ accessories:
 
   alloy:
     image: grafana/alloy:v1.17.1
-    host: 35.200.174.138
+    host: 34.93.116.156
     cmd: run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
     options:
       group-add: "1001"
@@ -179,7 +154,7 @@ accessories:
 
   node-exporter:
     image: prom/node-exporter:v1.11.1
-    host: 35.200.174.138
+    host: 34.93.116.156
     cmd: --path.rootfs=/host
     options:
       pid: host
@@ -188,7 +163,7 @@ accessories:
 
   cadvisor:
     image: ghcr.io/google/cadvisor:v0.60.3
-    host: 35.200.174.138
+    host: 34.93.116.156
     options:
       device: /dev/kmsg
     volumes:
@@ -200,7 +175,7 @@ accessories:
 
   redis-exporter:
     image: oliver006/redis_exporter:v1.86.0
-    host: 35.200.174.138
+    host: 34.93.116.156
     env:
       clear:
         REDIS_ADDR: redis://implied-redis:6379

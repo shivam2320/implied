@@ -1,6 +1,6 @@
 # Managing `implied` with Kamal
 
-Everything on the VM (`implied.osirislabs.xyz` / `35.200.174.138`) is Kamal-managed:
+Everything on the VM (`implied.osirislabs.xyz` / `34.93.116.156`) is Kamal-managed:
 the **app** (3 roles) and **9 accessories**, all on the `kamal` Docker network,
 fronted by `kamal-proxy` (auto-HTTPS).
 
