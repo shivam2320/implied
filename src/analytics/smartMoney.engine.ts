@@ -11,7 +11,7 @@ import { TIMEFRAME_BUCKETS, marketsInTimeframe, type Timeframe } from './timefra
  *
  * Primary basis — REAL HOLDERS (`proxy: 'holders'`). When per-market holder data
  * is synced, each binary market exposes AUM by wallet class per outcome. We take
- *   smart  = whale + dolphin + insider AUM   (large / informed capital)
+ *   smart  = whale + dolphin AUM             (large-holder capital)
  *   retail = shrimp AUM
  * and read each cohort's directional lean from how its capital splits across the
  * YES/NO outcomes (oriented to "bullish" by market structure), aggregated across

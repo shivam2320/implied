@@ -292,6 +292,9 @@ async function loadFlowInputs(asset?: string): Promise<RepricingInput[]> {
       rawProbability: true,
       volumeUsd: true,
       liquidityUsd: true,
+      expiresAt: true,
+      marketType: true,
+      structure: true,
       snapshots: {
         where: { capturedAt: { gte: since } },
         orderBy: { capturedAt: 'asc' },
@@ -316,6 +319,9 @@ async function loadFlowInputs(asset?: string): Promise<RepricingInput[]> {
       volumeUsd: m.volumeUsd,
       volume24h: baseVol != null ? Math.max(0, m.volumeUsd - baseVol) : null,
       liquidity: m.liquidityUsd,
+      expiresAt: m.expiresAt?.toISOString() ?? null,
+      marketType: m.marketType,
+      structure: m.structure,
       series: m.snapshots.map((s) => ({ t: s.capturedAt.getTime(), p: s.probability })),
     };
   });

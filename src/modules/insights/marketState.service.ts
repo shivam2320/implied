@@ -9,7 +9,7 @@ import { getSentimentCore } from './sentimentCore.service.js';
 import { toMarketDto } from '../markets/markets.service.js';
 import { DASHBOARD_CONTRACT_VERSION, DASHBOARD_METRICS } from './metricRegistry.js';
 import { selectExactSeries, selectPrimarySeries, type ExactSeriesSelector } from './exactSeries.js';
-import { persistedHoldersDto, selectBestHolderSnapshot } from '../holders/holders.service.js';
+import { aggregateSettlementHolderSnapshots } from '../holders/holders.service.js';
 import { computeExactShiftWindow, EXACT_SHIFT_WINDOWS_HOURS } from './exactSeriesMetrics.js';
 
 const TTL_SECONDS = 5;
@@ -268,7 +268,7 @@ function featuredMetricsDto(
   tail: ReturnType<typeof tailSurfaceDto>,
   core: Awaited<ReturnType<typeof getSentimentCore>>,
   shift: Awaited<ReturnType<typeof exactDistributionShiftDto>>,
-  holderSnapshot: ReturnType<typeof persistedHoldersDto>,
+  holderSnapshot: ReturnType<typeof aggregateSettlementHolderSnapshots>,
 ) {
   const state = marketStateDto(distribution);
   const diagnostics = state.quality?.fit_diagnostics as Record<string, any> | null;
@@ -304,15 +304,15 @@ function featuredMetricsDto(
 
   const holderFresh = holderSnapshot?.freshness?.status === 'fresh';
   const outcomes = holderFresh ? (holderSnapshot?.outcomes ?? []) : [];
-  const yes = outcomes.find((outcome) => String(outcome.label).toLowerCase() === 'yes');
-  const no = outcomes.find((outcome) => String(outcome.label).toLowerCase() === 'no');
-  const large = (outcome: any) => outcome?.composition?.large_wallets?.aum_usd ?? ((outcome?.composition?.whales?.aum_usd ?? 0) + (outcome?.composition?.dolphins?.aum_usd ?? 0) + (outcome?.composition?.insiders?.aum_usd ?? 0));
+  const yes = outcomes.find((outcome) => ['yes', 'above'].includes(String(outcome.label).toLowerCase()));
+  const no = outcomes.find((outcome) => ['no', 'below'].includes(String(outcome.label).toLowerCase()));
+  const large = (outcome: any) => outcome?.composition?.large_wallets?.aum_usd ?? ((outcome?.composition?.whales?.aum_usd ?? 0) + (outcome?.composition?.dolphins?.aum_usd ?? 0));
   const small = (outcome: any) => outcome?.composition?.small_wallets?.aum_usd ?? outcome?.composition?.shrimps?.aum_usd ?? 0;
   const largeTotal = large(yes) + large(no);
   const smallTotal = small(yes) + small(no);
   const holderGap = largeTotal > 0 && smallTotal > 0 ? large(yes) / largeTotal - small(yes) / smallTotal : null;
   items.push({
-    id: 'holder_cohort_difference', label: 'Large-minus-small YES allocation', provenance: 'observed',
+    id: 'holder_cohort_difference', label: 'Large-minus-small above allocation', provenance: 'observed',
     value: holderGap, unit: 'probability_points', window: state.expires_at,
     status: holderGap == null ? (holderSnapshot ? 'unavailable_stale_or_incomplete' : 'unavailable') : 'available',
     context: {
@@ -321,7 +321,7 @@ function featuredMetricsDto(
       synced_at: holderSnapshot?.synced_at ?? null,
       freshness: holderSnapshot?.freshness ?? null,
     },
-    methodology: 'Large-wallet YES AUM share minus small-wallet YES AUM share for a holder-covered market at the selected settlement.',
+    methodology: 'Large-wallet above-side AUM share minus small-wallet above-side AUM share across fitted terminal threshold markets at the selected settlement.',
   });
 
   return {
@@ -457,7 +457,10 @@ export async function getDashboardBundle(asset: string, selector: ExactSeriesSel
   const fitInputProvenance = distribution.provenance.fit_inputs;
   const fitConstraints = Array.isArray(fitInputProvenance?.constraints) ? fitInputProvenance.constraints : [];
   const fitConstraintByMarket = new Map(fitConstraints.map((constraint: any) => [constraint.market_id, constraint]));
-  const holderSnapshot = selectBestHolderSnapshot(markets);
+  // Holder positioning follows the same exact-settlement threshold ladder as
+  // the canonical fit instead of selecting one representative strike.
+  const fittedMarkets = markets.filter((market) => fitConstraintByMarket.has(market.id));
+  const holderSnapshot = aggregateSettlementHolderSnapshots(fittedMarkets);
   const tailSurface = tailSurfaceDto(row);
   const selectedCore = coreMatches ? core : null;
   const featuredMetrics = featuredMetricsDto(distribution, tailSurface, selectedCore, distributionShift, holderSnapshot);

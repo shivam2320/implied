@@ -4,14 +4,16 @@ import { existsSync, readFileSync } from 'node:fs';
 import { NotFoundError } from '../src/lib/errors.js';
 import { DASHBOARD_METRICS } from '../src/modules/insights/metricRegistry.js';
 import { selectExactSeries, selectedExpiryMs } from '../src/modules/insights/exactSeries.js';
-import { persistedHoldersDto, selectBestHolderSnapshot } from '../src/modules/holders/holders.service.js';
+import { aggregateSettlementHolderSnapshots, persistedHoldersDto, selectBestHolderSnapshot } from '../src/modules/holders/holders.service.js';
 import type { ImpliedDistributionSnapshot, Market } from '@prisma/client';
 import { computeExactShiftWindow } from '../src/modules/insights/exactSeriesMetrics.js';
 import { fitInputProvenance } from '../src/analytics/sentimentCore/score.js';
 import { toMarketDto } from '../src/modules/markets/markets.service.js';
 import { crossAssetAlignmentDto, distributionDto } from '../src/modules/insights/marketState.service.js';
 import { distillHolderData, holderPayloadMatchesMarket } from '../src/ingestion/holders.sync.js';
-import type { MarketHolders } from '../src/ingestion/holders.client.js';
+import { normalizeDataApiHolders, type MarketHolders } from '../src/ingestion/holders.client.js';
+import { computeWalletScore } from '../src/ingestion/walletScore.client.js';
+import { renderHolders } from '../dashboard/lib/panels.js';
 import { closeRedis } from '../src/lib/redis.js';
 import { prisma } from '../src/lib/prisma.js';
 
@@ -125,11 +127,64 @@ test('holder payload identity must match condition id or slug before persistence
   assert.equal(holderPayloadMatchesMarket(wrong, market), false);
 });
 
-test('exact-settlement holder selection prefers fresh source data over higher liquidity', () => {
+test('Polymarket top-holder data is normalized with fixed AUM classes', () => {
+  const holder = (wallet: string, outcome: number, value: number) => ({
+    proxy_wallet: wallet, amount: value * 2, outcome_index: outcome,
+    avg_price: 0.4, entry_cost_usdc: value * 0.8, current_price: 0.5,
+    current_value: value, total_pnl: value * 0.2,
+  });
+  const normalized = normalizeDataApiHolders({
+    data: [
+      { token_id: 'yes-token', holders: [holder('0x1111111111111111111111111111111111111111', 0, 100_001), holder('0x2222222222222222222222222222222222222222', 0, 10_000)] },
+      { token_id: 'no-token', holders: [holder('0x3333333333333333333333333333333333333333', 1, 9_999)] },
+    ],
+  }, { conditionId: '0xabc', slug: 'btc-up' }, new Date('2026-08-30T12:00:00.000Z'))!;
+  assert.equal(normalized.outcomes.yes!.summary.aumUsd, 110_001);
+  assert.equal(normalized.outcomes.yes!.summary.composition!.whales!.count, 1);
+  assert.equal(normalized.outcomes.yes!.summary.composition!.dolphins!.count, 1);
+  assert.equal(normalized.outcomes.no!.summary.composition!.shrimps!.count, 1);
+  assert.equal(normalized.outcomes.yes!.summary.topHolders![0]!.holderClass, 'whale');
+  assert.equal(normalized.outcomes.yes!.summary.capturedAt, '2026-08-30T12:00:00.000Z');
+});
+
+test('wallet smart score uses prior closed positions and shrinks toward neutral', () => {
+  const positions = Array.from({ length: 20 }, (_, index) => ({
+    condition_id: index === 0 ? '0xcurrent' : `0xhistory${index}`,
+    avg_price: 0.5,
+    total_size: 100,
+    realized_pnl: index < 15 ? 25 : -25,
+    status: 'CLOSED',
+  }));
+  const score = computeWalletScore(positions, '0xcurrent')!;
+  assert.equal(score.sampleSize, 19);
+  assert.ok(score.score > 50 && score.score < 100);
+  assert.equal(computeWalletScore(positions.slice(0, 5), '0xcurrent'), null);
+});
+
+test('outcome smart score is AUM weighted and reports scored coverage', () => {
+  const holder = (wallet: string, outcome: number, value: number) => ({
+    proxy_wallet: wallet, amount: value, outcome_index: outcome, current_price: 1,
+    current_value: value,
+  });
+  const walletA = '0x1111111111111111111111111111111111111111';
+  const walletB = '0x2222222222222222222222222222222222222222';
+  const normalized = normalizeDataApiHolders({ data: [
+    { token_id: 'yes', holders: [holder(walletA, 0, 300), holder(walletB, 0, 100)] },
+    { token_id: 'no', holders: [holder('0x3333333333333333333333333333333333333333', 1, 100)] },
+  ] }, { conditionId: '0xabc', slug: 'btc-up' }, new Date(), new Map([
+    [walletA, { score: 80, sampleSize: 20, winRate: 0.7, roi: 0.2, confidence: 0.5 }],
+    [walletB, { score: 40, sampleSize: 10, winRate: 0.5, roi: 0, confidence: 0.33 }],
+  ]))!;
+  assert.equal(normalized.outcomes.yes!.summary.smartScore, 70);
+  assert.equal(normalized.outcomes.yes!.summary.smartScoreCoveragePct, 100);
+  assert.equal(normalized.outcomes.no!.summary.smartScore, null);
+});
+
+test('exact-settlement holder selection supports threshold markets and prefers fresh data', () => {
   const nowMs = Date.parse('2026-08-30T13:00:00.000Z');
   const market = (id: string, capturedAt: string, liquidityUsd: number) => ({
     id, externalId: `condition-${id}`, slug: `btc-${id}`, title: `BTC ${id}?`, question: `BTC ${id}?`,
-    status: 'OPEN', marketType: 'UP_DOWN', liquidityUsd,
+    status: 'OPEN', marketType: 'HIT_PRICE', liquidityUsd,
     holderSyncedAt: new Date('2026-08-30T12:59:50.000Z'),
     holderDataCapturedAt: new Date(capturedAt), holderSyncAttemptedAt: new Date('2026-08-30T12:59:50.000Z'),
     holderSyncStatus: 'AVAILABLE', holderSyncError: null,
@@ -145,6 +200,56 @@ test('exact-settlement holder selection prefers fresh source data over higher li
   ], { nowMs, maxAgeMs: 30 * 60_000 });
   assert.equal(selected?.market.id, 'fresh-thin');
   assert.equal(selected?.freshness.status, 'fresh');
+});
+
+test('holder panel preserves threshold outcome semantics and explicit size cohorts', () => {
+  const composition = {
+    whales: { count: 1, aum_usd: 12_000, pct: 60 },
+    dolphins: { count: 1, aum_usd: 4_000, pct: 20 },
+    shrimps: { count: 3, aum_usd: 4_000, pct: 20 },
+  };
+  const html = renderHolders({
+    market: { market_type: 'HIT_PRICE', question: 'Will Bitcoin be above $100,000 tomorrow?', slug: 'bitcoin-above-100k' },
+    freshness: { status: 'fresh', upstream_lag_seconds: 0 },
+    captured_at: '2026-08-30T12:00:00.000Z',
+    outcomes: [
+      { label: 'yes', aum_usd: 20_000, holders: 5, smart_score: 63, smart_score_coverage_pct: 80, composition, top_holders: [] },
+      { label: 'no', aum_usd: 10_000, holders: 4, smart_score: 48, smart_score_coverage_pct: 70, composition, top_holders: [] },
+    ],
+  });
+  for (const expected of ['Above leads', 'Below 33.3%', 'Whale allocation', 'Dolphin allocation', 'Shrimp allocation', 'Above smart score', 'Below smart score']) {
+    assert.equal(html.includes(expected), true, expected);
+  }
+  assert.equal(html.includes('Medium-holder allocation'), false);
+});
+
+test('settlement holder bundle combines fitted strikes and deduplicates wallet-side positions', () => {
+  const capturedAt = '2026-08-30T12:55:00.000Z';
+  const market = (id: string, strike: number, yesAum: number, noAum: number) => {
+    const raw = {
+      market: { conditionId: `condition-${id}`, slug: `btc-above-${strike}` },
+      outcomes: {
+        yes: { summary: { capturedAt, aumUsd: yesAum, holders: 1, composition: {}, topHolders: [{ walletAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', aumUsd: yesAum, pnlUsd: 1, smartScore: 60 }] } },
+        no: { summary: { capturedAt, aumUsd: noAum, holders: 1, composition: {}, topHolders: [{ walletAddress: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', aumUsd: noAum, pnlUsd: -1, smartScore: 40 }] } },
+      },
+    } as MarketHolders;
+    return {
+      id, externalId: `condition-${id}`, slug: `btc-above-${strike}`, title: `BTC above ${strike}?`, question: `Will BTC be above ${strike}?`,
+      asset: 'BTC', expiresAt: new Date('2026-08-31T04:00:00.000Z'), status: 'OPEN', marketType: 'HIT_PRICE',
+      structure: { kind: 'HIT_PRICE', basis: 'terminal', strike, comparator: 'gte' }, liquidityUsd: 1_000,
+      holderSyncedAt: new Date(capturedAt), holderDataCapturedAt: new Date(capturedAt), holderSyncAttemptedAt: new Date(capturedAt),
+      holderSyncStatus: 'AVAILABLE', holderSyncError: null,
+      holderData: { capturedAt: Date.parse(capturedAt), yesAumUsd: yesAum, noAumUsd: noAum, smartYesAumUsd: 0, smartNoAumUsd: 0, retailYesAumUsd: yesAum, retailNoAumUsd: noAum, totalAumUsd: yesAum + noAum, holders: 2, raw },
+    } as unknown as Market;
+  };
+  const bundle = aggregateSettlementHolderSnapshots([
+    market('market-a', 90_000, 6_000, 2_000),
+    market('market-b', 100_000, 5_000, 3_000),
+  ], { nowMs: Date.parse('2026-08-30T13:00:00.000Z') })!;
+  assert.equal(bundle.coverage.included_markets, 2);
+  assert.equal(bundle.outcomes.find((outcome) => outcome.label === 'above')?.aum_usd, 11_000);
+  assert.equal(bundle.outcomes.find((outcome) => outcome.label === 'below')?.aum_usd, 5_000);
+  assert.equal(bundle.outcomes.find((outcome) => outcome.label === 'above')?.composition.dolphins.count, 1);
 });
 
 test('exact-series shift uses the timestamped baseline without changing settlement identity', () => {
@@ -194,18 +299,23 @@ test('dashboard does not consume legacy aggregate analytics endpoints', () => {
   }
 });
 
-test('cross-asset dashboard consumes one aligned endpoint instead of independent headline maturities', () => {
+test('BTC launch dashboard does not request cross-asset measurements', () => {
   const source = readFileSync(new URL('../dashboard/components/Dashboard.tsx', import.meta.url), 'utf8');
-  assert.equal(source.includes('/cross-asset/market-states'), true);
-  assert.equal(source.includes('Promise.all(ASSETS.map'), false);
-  assert.equal(source.includes('/assets/${item}/market-state'), false);
+  assert.equal(source.includes('/cross-asset/market-states'), false);
+  assert.equal(source.includes('renderCrossAssetImplied'), false);
+  assert.equal(source.includes("v: 'cross'"), false);
 });
 
 test('dashboard navigation has one owner per measurement domain and persistent fit context', () => {
   const source = readFileSync(new URL('../dashboard/components/Dashboard.tsx', import.meta.url), 'utf8');
-  for (const group of ['MARKET STRUCTURE', 'MARKET ACTIVITY', 'MARKET CONTEXT', 'QUALITY']) {
-    assert.equal(source.includes(`group: '${group}'`), true, group);
+  for (const view of [
+    "v: 'overview'", "v: 'surface'", "v: 'ladder'", "v: 'repricing'", "v: 'holders'", "v: 'quality'",
+  ]) {
+    assert.equal(source.includes(view), true, view);
   }
+  assert.equal(source.includes('LABS'), true);
+  assert.equal(source.includes('coming-soon'), true);
+  assert.equal(source.includes("setAsset('BTC')"), true);
   for (const legacyView of ["view === 'volatility'", "view === 'positioning'", "view === 'smart'", "view === 'assets'", "view === 'divergences'"]) {
     assert.equal(source.includes(legacyView), false, legacyView);
   }
@@ -213,10 +323,23 @@ test('dashboard navigation has one owner per measurement domain and persistent f
     assert.equal(source.includes(context), true, context);
   }
   assert.equal((source.match(/renderHolders\(ad\.holders\)/g) || []).length, 1);
-  assert.equal((source.match(/renderCrossAssetImplied\(gd\.alignedStates\)/g) || []).length, 1);
+  assert.equal((source.match(/renderHolderSummary\(ad\.holders\)/g) || []).length, 1);
   assert.equal(source.includes("params.set('view', nextView)"), true);
   assert.equal(source.includes("params.set('series', nextSeries)"), true);
   assert.equal(source.includes('snapshot={ad.distribution}'), true);
+});
+
+test('launch dashboard implements the remaining auditable product surfaces', () => {
+  const dashboard = readFileSync(new URL('../dashboard/components/Dashboard.tsx', import.meta.url), 'utf8');
+  const surface = readFileSync(new URL('../dashboard/components/ProbabilitySurface.tsx', import.meta.url), 'utf8');
+  const ladder = readFileSync(new URL('../dashboard/components/PredictionMarketChain.tsx', import.meta.url), 'utf8');
+  const repricing = readFileSync(new URL('../dashboard/components/RepricingWorkspace.tsx', import.meta.url), 'utf8');
+  const panels = readFileSync(new URL('../dashboard/lib/panels.ts', import.meta.url), 'utf8');
+  for (const invariant of ['Custom BTC threshold', 'Raw terminal quotes', "['1h', 1]", "['4h', 4]", "['24h', 24]", "market.structure?.basis === 'terminal'"]) assert.equal(surface.includes(invariant), true, invariant);
+  for (const invariant of ["'terminal'", "'barrier'", 'contract-drawer', 'selected_fit_input', 'Full rule text is unavailable']) assert.equal(ladder.includes(invariant), true, invariant);
+  for (const invariant of ['Strike / Settlement Heatmap', 'actual baseline timestamps', "'1h'", "'4h'", "'24h'", "'7d'"]) assert.equal(repricing.includes(invariant), true, invariant);
+  for (const invariant of ['renderCurrentAvailability', 'renderInputAudit', 'Methodology &amp; Limitations', 'selectedWindow={timeWindow}']) assert.equal(dashboard.includes(invariant), true, invariant);
+  for (const invariant of ["label: 'Whale'", "label: 'Dolphin'", "label: 'Shrimp'", 'smart score', 'historical wallet quantities', 'Holder-derived measurements withheld', 'rejection_reasons']) assert.equal(panels.includes(invariant), true, invariant);
 });
 
 test('model-health UI consumes statistical gates and preserves non-prescriptive semantics', () => {

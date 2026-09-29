@@ -36,6 +36,74 @@ export function renderSnapshotStats(s: any): string {
   return stat('Canonical distribution', 'Unavailable', 'No quality-gated exact-settlement fit is currently available');
 }
 
+function holderOutcomeSide(h: any, label: string) {
+  const value = String(label).toLowerCase();
+  if (value === 'above') return { name: 'Above', tone: 'up' };
+  if (value === 'below') return { name: 'Below', tone: 'down' };
+  if (value !== 'yes' && value !== 'no') return { name: hz(label), tone: 'flat' };
+  const yes = value === 'yes';
+  const marketType = String(h?.market?.market_type || '').toUpperCase();
+  const question = String(h?.market?.question || h?.market?.slug || '').toLowerCase();
+  if (marketType === 'UP_DOWN') return { name: yes ? 'Up' : 'Down', tone: yes ? 'up' : 'down' };
+  if (marketType === 'PRICE_RANGE') return { name: yes ? 'In range' : 'Out of range', tone: 'flat' };
+  if (/\b(below|under|less-than|at-most)\b/.test(question)) return { name: yes ? 'Below' : 'Above', tone: yes ? 'down' : 'up' };
+  if (/\b(above|over|greater-than|at-least)\b/.test(question)) return { name: yes ? 'Above' : 'Below', tone: yes ? 'up' : 'down' };
+  if (/\b(hit|reach|touch)\b/.test(question)) return { name: yes ? 'Hit' : 'Not hit', tone: yes ? 'up' : 'down' };
+  return { name: yes ? 'Yes' : 'No', tone: yes ? 'up' : 'down' };
+}
+
+export function renderOverviewNarrative(s: any, shift: any, tail: any): string {
+  if (!s) return '<div class="empty">No quality-gated exact-settlement distribution is currently available</div>';
+  const settlement = s.expires_at ? new Date(s.expires_at).toLocaleString() : hz(s.bucket);
+  const medianMove = s.spot > 0 ? (s.crowd_implied_median / s.spot - 1) * 100 : null;
+  const probabilityAbove = s.probability_above_spot == null ? null : s.probability_above_spot * 100;
+  const windows = shift?.windows || {};
+  const change = ['4h', '24h', '1h', '7d'].map((key) => windows[key]).find((window) => window?.status === 'available' && window.change_pct != null);
+  const tailRows = Array.isArray(tail?.thresholds) ? tail.thresholds : [];
+  const downside = tailRows.find((row: any) => Number(row.drop_pct) === 5) || tailRows[0];
+  const item = (label: string, copy: string, provenance: 'observed' | 'derived' | 'fitted') =>
+    `<div class="market-read-item"><span class="provenance ${provenance}">${provenance}</span><div><b>${label}</b><p>${copy}</p></div></div>`;
+  const rows = [
+    item('Crowd-implied median', `Polymarket's implied BTC median for ${settlement} is <strong>${usd(s.crowd_implied_median)}</strong>${medianMove == null ? '' : `, ${medianMove >= 0 ? '+' : ''}${num(medianMove, 2)}% versus the stored spot reference`}.`, 'fitted'),
+    item('Implied 90% range', `The fitted P05–P95 settlement range is <strong>${usd(s.expected_range_90?.low)}–${usd(s.expected_range_90?.high)}</strong>.`, 'fitted'),
+    probabilityAbove == null ? '' : item('Finish above spot', `The distribution prices a <strong>${num(probabilityAbove, 1)}%</strong> probability of finishing above the fit-time spot of ${usd(s.spot)}.`, 'fitted'),
+    change ? item('Distribution shift', `The fitted median moved <strong class="${cls(change.change_pct)}">${change.change_pct >= 0 ? '+' : ''}${num(change.change_pct, 2)}%</strong> over ${change.window}, using the baseline observed ${new Date(change.baseline_at).toLocaleString()}.`, 'derived') : '',
+    downside ? item('Downside tail', `The distribution prices a <strong>${num(downside.probability_finish_below * 100, 1)}%</strong> probability of finishing below spot minus ${num(downside.drop_pct, 0)}%.`, 'fitted') : '',
+  ].filter(Boolean).join('');
+  return rows || '<div class="empty">No descriptive summary is available</div>';
+}
+
+export function renderHolderSummary(h: any): string {
+  if (!h?.outcomes?.length) return '<div class="empty">No holder data for the selected settlement</div>';
+  const freshness = h.freshness || {};
+  if (freshness.status !== 'fresh') {
+    const age = freshness.age_seconds == null ? 'unknown' : `${num(freshness.age_seconds / 60, 1)} minutes`;
+    return `<div class="empty">Holder snapshot is ${hz(freshness.status || 'unavailable')} (${age} old); cohort measurements are withheld until a fresh snapshot is available</div>`;
+  }
+  const outcomes = h.outcomes.map((outcome: any) => {
+    const label = holderOutcomeSide(h, outcome.label).name;
+    const composition = outcome.composition || {};
+    const largeAum = composition.large_wallets?.aum_usd ?? ((composition.whales?.aum_usd || 0) + (composition.dolphins?.aum_usd || 0));
+    return { ...outcome, label, largeAum };
+  });
+  const total = outcomes.reduce((sum: number, outcome: any) => sum + (outcome.aum_usd || 0), 0);
+  const largeTotal = outcomes.reduce((sum: number, outcome: any) => sum + outcome.largeAum, 0);
+  const topOutcome = [...outcomes].sort((a: any, b: any) => (b.aum_usd || 0) - (a.aum_usd || 0))[0];
+  const topLarge = [...outcomes].sort((a: any, b: any) => b.largeAum - a.largeAum)[0];
+  const scoredOutcomes = outcomes.filter((outcome: any) => outcome.smart_score != null);
+  const topSmart = [...scoredOutcomes].sort((a: any, b: any) => b.smart_score - a.smart_score)[0];
+  const listed = outcomes.flatMap((outcome: any) => outcome.top_holders || []).sort((a: any, b: any) => (b.aum_usd || 0) - (a.aum_usd || 0)).slice(0, 5);
+  const topFiveShare = total > 0 ? listed.reduce((sum: number, holder: any) => sum + (holder.aum_usd || 0), 0) / total : null;
+  const card = (label: string, value: string, detail: string) => `<div class="card"><div class="k">${label}</div><div class="v">${value}</div><div class="s">${detail}</div></div>`;
+  return `<div class="cards compact-cards">
+    ${card('Outcome allocation', total > 0 ? `${num((topOutcome.aum_usd / total) * 100, 1)}% ${topOutcome.label}` : '—', `${usd(topOutcome.aum_usd)} of ${usd(total)} covered AUM`)}
+    ${card('Large-holder allocation', largeTotal > 0 ? `${num((topLarge.largeAum / largeTotal) * 100, 1)}% ${topLarge.label}` : '—', `${usd(largeTotal)} large-holder AUM`)}
+    ${card('Holder smart score', topSmart ? `${topSmart.label} ${num(topSmart.smart_score, 1)}/100` : '—', topSmart ? `${num(topSmart.smart_score_coverage_pct || 0, 1)}% of ${topSmart.label} AUM scored` : 'insufficient closed-position history')}
+    ${card('Top-five concentration', topFiveShare == null ? '—' : `${num(topFiveShare * 100, 1)}%`, 'share of covered AUM in listed top positions')}
+    ${card('Snapshot freshness', 'Fresh', h.captured_at ? `captured ${new Date(h.captured_at).toLocaleString()}` : 'valid capture time')}
+  </div><div class="sticker muted" style="margin-top:8px">Wallet size describes source cohorts; it does not establish information advantage.</div>`;
+}
+
 export function renderMarketState(s: any): string {
   if (!s) return '<div class="empty">No quality-gated exact-settlement distribution is currently available</div>';
   const card = (k: string, v: string, sub: string, c = '') => `<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div><div class="s">${sub}</div></div>`;
@@ -92,6 +160,31 @@ export function renderFitCoverage(s: any): string {
   );
 }
 
+export function renderCurrentAvailability(bundle: any): string {
+  const availability = bundle?.availability;
+  if (!availability) return '<div class="empty">Current availability has not been reported</div>';
+  const componentRows = Object.entries(availability.components || {}).map(([name, value]: [string, any]) => `<tr><td style="text-align:left">${hz(name)}</td><td><span class="gate-badge ${value?.status === 'available' ? 'pass' : value?.status === 'stale' ? 'warning' : 'insufficient_sample'}">${hz(value?.status || 'unavailable')}</span></td><td style="text-align:left;white-space:normal">${value?.reason_code ? hz(value.reason_code) : value?.observed_at ? `observed ${new Date(value.observed_at).toLocaleString()}` : 'ready'}</td></tr>`).join('');
+  return `<div class="cards compact-cards"><div class="card"><div class="k">Canonical measurement</div><div class="v ${availability.status === 'available' ? 'green' : 'gold'}">${hz(availability.status)}</div><div class="s">${availability.message || 'Selected exact-settlement bundle'}</div></div></div>${componentRows ? `<table><tr><th>Component</th><th>Status</th><th>Evidence / reason</th></tr><tbody>${componentRows}</tbody></table>` : ''}`;
+}
+
+export function renderInputAudit(bundle: any): string {
+  if (!bundle) return '<div class="empty">Input audit unavailable because the canonical dashboard bundle could not be loaded</div>';
+  const markets = bundle?.raw_markets || [];
+  const constraints = bundle?.raw_chain_provenance?.fit_input_provenance?.constraints || [];
+  const included = new Set(constraints.map((constraint: any) => constraint.market_id));
+  const counts = markets.reduce((acc: any, market: any) => {
+    const key = included.has(market.id) ? 'included' : !market.executable_quote ? 'no_book' : market.status !== 'OPEN' ? 'inactive' : 'excluded';
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+  return `<div class="cards compact-cards">
+    <div class="card"><div class="k">Included inputs</div><div class="v green">${counts.included || 0}</div><div class="s">persisted constraints in selected fit</div></div>
+    <div class="card"><div class="k">Not selected</div><div class="v ${counts.excluded ? 'gold' : ''}">${counts.excluded || 0}</div><div class="s">current contracts with books but no selected input</div></div>
+    <div class="card"><div class="k">No executable book</div><div class="v ${counts.no_book ? 'gold' : ''}">${counts.no_book || 0}</div><div class="s">no two-sided CLOB snapshot</div></div>
+    <div class="card"><div class="k">Unmatched fit IDs</div><div class="v ${bundle?.raw_chain_provenance?.unmatched_fit_input_market_ids?.length ? 'red' : 'green'}">${bundle?.raw_chain_provenance?.unmatched_fit_input_market_ids?.length || 0}</div><div class="s">persisted constraints without a current contract row</div></div>
+  </div><div class="chain-footnote">Detailed classifier rejection reasons are listed below. A current quote is never substituted for the immutable fitted input.</div>`;
+}
+
 export function renderDebiasHealth(v: any): string {
   if (!v) return EMPTY;
   const o = v.out_of_sample || {};
@@ -105,12 +198,14 @@ export function renderDebiasHealth(v: any): string {
 
 export function renderClassificationAudit(v: any): string {
   if (!v) return EMPTY;
+  const rejected = (v.markets || []).filter((market: any) => !market.fit_candidate);
+  const detail = rejected.length ? `<div class="table-scroll" style="margin-top:10px"><table><tr><th>Rejected market</th><th>Stored type</th><th>Settlement</th><th>Reason(s)</th></tr><tbody>${rejected.map((market: any) => `<tr><td style="text-align:left;white-space:normal;min-width:260px">${market.title}</td><td>${hz(market.stored?.market_type)}</td><td>${market.settlement ? new Date(market.settlement).toLocaleString() : '—'}</td><td style="text-align:left;white-space:normal">${(market.rejection_reasons || []).map(hz).join(' · ') || 'unspecified'}</td></tr>`).join('')}</tbody></table></div>` : '';
   return `<div class="cards">
     <div class="card"><div class="k">Open markets audited</div><div class="v">${v.total ?? 0}</div><div class="s">every stored open market in scope</div></div>
     <div class="card"><div class="k">Fit candidates</div><div class="v green">${v.fit_candidates ?? 0}</div><div class="s">complete inputs</div></div>
     <div class="card"><div class="k">Rejected</div><div class="v ${v.rejected ? 'gold' : ''}">${v.rejected ?? 0}</div><div class="s">quality is not weakened to increase coverage</div></div>
     <div class="card"><div class="k">Needs review</div><div class="v ${v.mismatches ? 'red' : ''}">${v.mismatches ?? 0}</div><div class="s">stored vs current classifier mismatch</div></div>
-  </div><div class="chain-footnote">${v.validation?.note || ''}</div>`;
+  </div>${detail}<div class="chain-footnote">${v.validation?.note || ''}</div>`;
 }
 
 export function renderProductionHealth(v: any, asset: string): string {
@@ -351,50 +446,79 @@ export function renderHolders(h: any): string {
   const freshnessLabel = isFresh ? 'FRESH' : freshness.status === 'stale' ? 'STALE' : 'INVALID AGE';
   const freshnessClass = isFresh ? 'green' : freshness.status === 'stale' ? 'gold' : 'red';
   const outs = h.outcomes;
-  // yes/no up-or-down markets → Up/Down; otherwise show the raw outcome label.
-  const side = (l: string) => { const s = String(l).toLowerCase(); return s === 'yes' ? 'Up' : s === 'no' ? 'Down' : hz(l); };
-  const segColor = (nm: string) => (nm === 'Up' ? 'green' : nm === 'Down' ? 'red' : 'blue');
+  if (!isFresh) return `<div class="holder-state"><span class="pill ${freshnessClass}">${freshnessLabel}</span><strong>Holder-derived measurements withheld</strong><p>The source snapshot is ${freshness.age_seconds == null ? 'missing a valid capture time' : num(freshness.age_seconds / 60, 1) + ' minutes old'}. Fresh data is required before allocation, cohort, or concentration measurements are shown.</p><div class="sticker">reason: ${hz(freshness.reason_code || 'freshness gate failed')} · last attempted ${freshness.last_attempted_at ? new Date(freshness.last_attempted_at).toLocaleString() : '—'}</div></div>`;
+  const segColor = (tone: string) => tone === 'up' ? 'green' : tone === 'down' ? 'red' : 'blue';
   const total = outs.reduce((a: number, o: any) => a + (o.aum_usd || 0), 0) || 1;
-  const ws = outs.map((o: any) => ({ ...o, name: side(o.label), share: ((o.aum_usd || 0) / total) * 100 }));
+  const ws = outs.map((o: any) => ({ ...o, ...holderOutcomeSide(h, o.label), share: ((o.aum_usd || 0) / total) * 100 }));
   const sorted = [...ws].sort((a, b) => (b.aum_usd || 0) - (a.aum_usd || 0));
   const top = sorted[0], second = sorted[1];
   // Lean = which side holds more capital; near-even reads Balanced.
   const diff = top && second ? top.share - second.share : 0;
   const leanLabel = diff < 6 ? 'Balanced' : `${top.name} leads`;
-  const pillCls = diff < 6 ? 'flat' : top.name === 'Up' ? 'up' : top.name === 'Down' ? 'down' : 'flat';
+  const pillCls = diff < 6 ? 'flat' : top.tone;
 
-  const bar = ws.map((o: any) => `<span style="width:${o.share}%;background:var(--${segColor(o.name)})" title="${o.name} ${num(o.share, 1)}%"></span>`).join('');
-  const legend = ws.map((o: any) => `<span><i style="background:var(--${segColor(o.name)})"></i>${o.name} ${num(o.share, 1)}% · ${usd(o.aum_usd)}</span>`).join('');
+  const bar = ws.map((o: any) => `<span style="width:${o.share}%;background:var(--${segColor(o.tone)})" title="${o.name} ${num(o.share, 1)}%"></span>`).join('');
+  const legend = ws.map((o: any) => `<span><i style="background:var(--${segColor(o.tone)})"></i>${o.name} ${num(o.share, 1)}% · ${usd(o.aum_usd)}</span>`).join('');
 
-  // Size-cohort share comes from the API's explicit grouping: whales,
-  // dolphins and insider-classified wallets versus shrimps.
-  const bigPct = (o: any) => { const c = o.composition || {}; return c.large_wallets?.pct ?? (((c.whales?.pct) || 0) + ((c.dolphins?.pct) || 0)); };
-  const comp = ws.map((o: any) => `<div class="scalerow"><div class="lbl ${segColor(o.name)}" style="min-width:52px">${o.name}</div>
-      <div class="track"><span style="width:${Math.min(100, bigPct(o))}%;background:var(--${segColor(o.name)})"></span></div>
-      <div class="val mono">${num(bigPct(o), 0)}% large</div></div>`).join('');
+  const cohortDefs = [
+    { key: 'whales', label: 'Whale', color: 'purple' },
+    { key: 'dolphins', label: 'Dolphin', color: 'blue' },
+    { key: 'shrimps', label: 'Shrimp', color: 'green' },
+  ] as const;
+  const cohortAum = (o: any, key: string) => o.composition?.[key]?.aum_usd || 0;
+  const cohortCards = cohortDefs.map((cohort) => {
+    const cohortTotal = ws.reduce((sum: number, outcome: any) => sum + cohortAum(outcome, cohort.key), 0);
+    const leader = [...ws].sort((a: any, b: any) => cohortAum(b, cohort.key) - cohortAum(a, cohort.key))[0];
+    const leaderShare = cohortTotal > 0 ? cohortAum(leader, cohort.key) / cohortTotal : null;
+    return { ...cohort, total: cohortTotal, leader, leaderShare };
+  });
+  const comp = ws.map((o: any) => {
+    const cohortTotal = cohortDefs.reduce((sum, cohort) => sum + cohortAum(o, cohort.key), 0);
+    const segments = cohortDefs.map((cohort) => {
+      const share = cohortTotal > 0 ? cohortAum(o, cohort.key) / cohortTotal * 100 : 0;
+      return `<span style="width:${share}%;background:var(--${cohort.color})" title="${cohort.label} ${num(share, 1)}%"></span>`;
+    }).join('');
+    const detail = cohortDefs.map((cohort) => `${cohort.label.slice(0, 1)} ${num(cohortTotal > 0 ? cohortAum(o, cohort.key) / cohortTotal * 100 : 0, 0)}%`).join(' · ');
+    return `<div class="scalerow"><div class="lbl ${segColor(o.tone)}" style="min-width:72px">${o.name}</div><div class="track holder-cohort-track">${segments}</div><div class="val mono holder-cohort-value">${detail}</div></div>`;
+  }).join('');
 
   const holders = ws
-    .flatMap((o: any) => (o.top_holders || []).map((t: any) => ({ ...t, sd: o.name })))
+    .flatMap((o: any) => (o.top_holders || []).map((t: any) => ({ ...t, sd: o.name, tone: o.tone })))
     .sort((a: any, b: any) => (b.aum_usd || 0) - (a.aum_usd || 0))
-    .slice(0, 6);
-  const rows = holders.map((t: any) => `<tr><td style="text-align:left">${t.name || (t.wallet_address ? t.wallet_address.slice(0, 8) + '…' : '—')}</td>
-    <td><span class="pill ${t.sd === 'Up' ? 'up' : t.sd === 'Down' ? 'down' : 'flat'}">${t.sd}</span></td>
+    .slice(0, 10);
+  const rows = holders.map((t: any) => {
+    const holderName = t.name && !/^0x[0-9a-f]{20,}$/i.test(t.name) ? t.name : t.wallet_address ? `${t.wallet_address.slice(0, 8)}…${t.wallet_address.slice(-4)}` : '—';
+    return `<tr><td style="text-align:left" title="${t.wallet_address || ''}">${holderName}</td>
+    <td><span class="pill ${t.tone}">${t.sd}</span></td>
     <td class="mono muted">${hz(t.holder_class)}</td>
+    <td class="mono">${t.smart_score == null ? '—' : num(t.smart_score, 1)}</td>
     <td class="mono">${usd(t.aum_usd)}</td>
-    <td class="mono ${cls(t.pnl_usd)}">${t.pnl_usd == null ? '—' : usd(t.pnl_usd)}</td></tr>`).join('');
+    <td class="mono ${cls(t.pnl_usd)}">${t.pnl_usd == null ? '—' : usd(t.pnl_usd)}</td></tr>`;
+  }).join('');
 
   const outcomeHolderRows = outs.reduce((a: number, o: any) => a + (o.holders || 0), 0);
+  const topOneShare = holders[0]?.aum_usd && total > 0 ? holders[0].aum_usd / total : null;
+  const topFiveShare = total > 0 ? holders.slice(0, 5).reduce((sum: number, holder: any) => sum + (holder.aum_usd || 0), 0) / total : null;
+  const listedTotal = holders.reduce((sum: number, holder: any) => sum + (holder.aum_usd || 0), 0);
+  const listedHhi = listedTotal > 0 ? holders.reduce((sum: number, holder: any) => sum + ((holder.aum_usd || 0) / listedTotal) ** 2, 0) : null;
+  const metric = (label: string, value: string, detail: string, color = '') => `<div class="card"><div class="k">${label}</div><div class="v ${color}">${value}</div><div class="s">${detail}</div></div>`;
   return `
+    <div class="section-label">OUTCOME ALLOCATION</div>
     <div><span class="pill ${pillCls}">${leanLabel}</span> <span class="sticker">${usd(top?.aum_usd)} vs ${usd(second?.aum_usd)} AUM</span> <span class="pill ${freshnessClass}">${freshnessLabel}</span></div>
-    ${isFresh ? '' : `<div class="sticker ${freshnessClass}" style="margin-top:8px">Source snapshot is ${freshness.age_seconds == null ? 'missing a valid capture time' : num(freshness.age_seconds / 60, 1) + ' minutes old'}; displayed for inspection but excluded from derived holder metrics.</div>`}
+    <div class="holder-market-question">${h.market?.question ? hz(h.market.question) : hz(h.market?.slug)}${h.coverage ? ` · ${h.coverage.included_markets}/${h.coverage.eligible_markets} fitted markets covered` : ''}</div>
     <div class="bar" style="height:16px;margin:10px 0">${bar}</div>
     <div class="legend">${legend}</div>
-    <div class="sticker" style="margin:12px 0 4px"><span class="provenance observed">observed</span>SIZE-COHORT SHARE — whales + dolphins + insider-classified wallets by side</div>
+    <div class="section-label" style="margin-top:18px">COHORT COMPARISON</div>
+    <div class="cards holder-metrics">${cohortCards.map((cohort) => metric(`${cohort.label} allocation`, cohort.leaderShare == null ? 'No positions' : `${num(cohort.leaderShare * 100, 1)}% ${cohort.leader.name}`, `${usd(cohort.total)} covered ${cohort.label.toLowerCase()} AUM`, cohort.leaderShare == null ? 'muted' : '')).join('')}${ws.map((outcome: any) => metric(`${outcome.name} smart score`, outcome.smart_score == null ? 'Unavailable' : `${num(outcome.smart_score, 1)}/100`, outcome.smart_score == null ? 'insufficient prior closed-position history' : `${num(outcome.smart_score_coverage_pct || 0, 1)}% of ${outcome.name} AUM scored`, outcome.tone === 'up' ? 'green' : outcome.tone === 'down' ? 'red' : '')).join('')}</div>
+    <div class="sticker" style="margin:12px 0 4px"><span class="provenance observed">observed</span>SIZE MIX WITHIN EACH OUTCOME — W whale · D dolphin · S shrimp</div>
     ${comp}
-    <div class="sticker" style="margin:12px 0 4px">TOP HOLDERS</div>
-    ${rows ? `<table><tr><th>Holder</th><th>Side</th><th>Class</th><th>AUM</th><th>PnL</th></tr><tbody>${rows}</tbody></table>` : '<div class="empty">Wallet-level rows will appear after the next full holder snapshot refresh</div>'}
-    <div class="sticker" style="margin-top:6px">${outcomeHolderRows || '—'} outcome-holder records (not deduplicated wallets) · captured ${h.captured_at ? new Date(h.captured_at).toLocaleString() : '—'}${h.synced_at ? ' · synced ' + new Date(h.synced_at).toLocaleString() : ''}${freshness.upstream_lag_seconds != null ? ' · upstream lag ' + num(freshness.upstream_lag_seconds / 60, 1) + 'm' : ''}${h.market?.question ? ' · ' + h.market.question : ''}</div>
-    <div class="sticker muted" style="margin-top:4px">Wallet-size and insider-candidate classifications describe source cohorts; they do not establish information advantage.</div>`;
+    <div class="holder-history-note"><b>Accumulation &amp; exits:</b> not shown until historical wallet quantities are stored; AUM changes alone can be price-driven.</div>
+    <div class="section-label" style="margin-top:18px">CONCENTRATION</div>
+    <div class="cards holder-metrics">${metric('Top-one share', topOneShare == null ? '—' : num(topOneShare * 100, 1) + '%', 'share of covered AUM in largest listed position')}${metric('Top-five share', topFiveShare == null ? '—' : num(topFiveShare * 100, 1) + '%', 'listed positions; wallets are not deduplicated')}${metric('Listed-position HHI', listedHhi == null ? '—' : num(listedHhi, 3), 'concentration among displayed positions only')}</div>
+    <div class="section-label" style="margin-top:18px">TOP HOLDERS</div>
+    ${rows ? `<table><tr><th>Holder</th><th>Side</th><th>Class</th><th>Smart</th><th>AUM</th><th>PnL</th></tr><tbody>${rows}</tbody></table>` : '<div class="empty">Wallet-level rows will appear after the next full holder snapshot refresh</div>'}
+    <div class="sticker" style="margin-top:6px">${outcomeHolderRows || '—'} wallet-side records across ${h.coverage?.included_markets ?? 1} market${(h.coverage?.included_markets ?? 1) === 1 ? '' : 's'} · captured ${h.captured_at ? new Date(h.captured_at).toLocaleString() : '—'}${h.synced_at ? ' · latest sync ' + new Date(h.synced_at).toLocaleString() : ''}${freshness.upstream_lag_seconds != null ? ' · bundle span ' + num(freshness.upstream_lag_seconds / 60, 1) + 'm' : ''}</div>
+    <div class="sticker muted" style="margin-top:4px">Wallet-size classifications describe source cohorts; they do not establish information advantage.</div>`;
 }
 
 export function renderTail(t: any): string {
@@ -456,7 +580,7 @@ export function renderMarketDisagreements(v2: any, shift: any, holders: any): st
   const outcomes = holders?.freshness?.status === 'fresh' && Array.isArray(holders?.outcomes) ? holders.outcomes : [];
   const yes = outcomes.find((outcome: any) => String(outcome.label).toLowerCase() === 'yes');
   const no = outcomes.find((outcome: any) => String(outcome.label).toLowerCase() === 'no');
-  const large = (outcome: any) => outcome?.composition?.large_wallets?.aum_usd ?? ((outcome?.composition?.whales?.aum_usd ?? 0) + (outcome?.composition?.dolphins?.aum_usd ?? 0) + (outcome?.composition?.insiders?.aum_usd ?? 0));
+  const large = (outcome: any) => outcome?.composition?.large_wallets?.aum_usd ?? ((outcome?.composition?.whales?.aum_usd ?? 0) + (outcome?.composition?.dolphins?.aum_usd ?? 0));
   const small = (outcome: any) => outcome?.composition?.small_wallets?.aum_usd ?? outcome?.composition?.shrimps?.aum_usd ?? 0;
   const largeTotal = large(yes) + large(no);
   const smallTotal = small(yes) + small(no);

@@ -29,12 +29,11 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
  * consume. Returns null unless the market has a binary yes/no book (the only
  * shape with a well-defined directional smart-vs-retail split).
  *
- * Wallet classes partition AUM as whales + dolphins + shrimps + insiders (the
- * `newWallets` class is a cross-cutting overlay and is intentionally ignored to
- * avoid double-counting). "Smart" = whales + dolphins + insiders (large/informed
- * size/source cohort retained in the legacy `smart*` fields); "retail" =
- * shrimps. These are descriptive source classifications and do not establish
- * information advantage.
+ * Wallet classes partition AUM as whales + dolphins + shrimps. The `newWallets`
+ * class is a cross-cutting overlay and is intentionally ignored to avoid
+ * double-counting. Legacy `smart*` fields contain whales + dolphins (the large
+ * size cohort); `retail*` fields contain shrimps. These are descriptive size
+ * classifications and do not establish information advantage.
  */
 export function distillHolderData(raw: MarketHolders): MarketHolderData | null {
   const find = (label: string) => Object.entries(raw.outcomes).find(([key]) => key.trim().toLowerCase() === label)?.[1].summary;
@@ -46,7 +45,7 @@ export function distillHolderData(raw: MarketHolders): MarketHolderData | null {
 
   const smart = (s: NonNullable<typeof yes>): number => {
     const c = s.composition ?? {};
-    return num(c.whales?.aumUsd) + num(c.dolphins?.aumUsd) + num(c.insiders?.aumUsd);
+    return num(c.whales?.aumUsd) + num(c.dolphins?.aumUsd);
   };
   const retail = (s: NonNullable<typeof yes>): number => num(s.composition?.shrimps?.aumUsd);
 

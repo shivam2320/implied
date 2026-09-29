@@ -36,9 +36,9 @@ const EnvSchema = z.object({
   POLYMARKET_MARKET_LIMIT: z.coerce.number().int().positive().max(2000).default(300),
   // Reference spot price feed for the divergence/expected-move engines.
   SPOT_PRICE_URL: z.string().url().default('https://api.coinbase.com/v2/prices'),
-  // Holder-composition service (whale/dolphin AUM per outcome). Powers /markets/:id/holders
-  // and feeds real capital into smart-money + confidence.
-  HOLDERS_API_URL: z.string().url().default('https://causal-graph.bk.osirislabs.xyz'),
+  // Polymarket Data API. Its top-100 holder positions are normalized into
+  // whale/dolphin/shrimp AUM per outcome for holder analytics.
+  HOLDERS_API_URL: z.string().url().default('https://data-api.polymarket.com'),
   // Whether the worker refreshes per-market holder data each ingestion cycle.
   HOLDERS_SYNC_ENABLED: z
     .enum(['true', 'false'])
