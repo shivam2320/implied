@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+# Kamal invokes this hook once per deployment group. Apply migrations only
+# before the API role boots; Prisma migrations are idempotent, and a failure
+# aborts the deployment before traffic is switched to the new API container.
+if [ "${KAMAL_ROLE:-}" = "api" ]; then
+  kamal app exec --primary --roles api "pnpm prisma:deploy"
+fi

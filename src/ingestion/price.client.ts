@@ -4,7 +4,7 @@ import { logger } from '../lib/logger.js';
 /**
  * Reference spot-price client.
  *
- * Backs the divergence engine and expected-move calculations with real prices.
+ * Backs distribution anchors, realized evaluation and spot context with prices.
  * Defaults to Coinbase's public spot endpoint (no API key, USD pairs):
  *   GET https://api.coinbase.com/v2/prices/{ASSET}-USD/spot → { data: { amount } }
  *
@@ -14,6 +14,7 @@ import { logger } from '../lib/logger.js';
 export interface SpotPrice {
   asset: string;
   price: number;
+  receivedAt: Date;
 }
 
 async function fetchOne(asset: string): Promise<SpotPrice | null> {
@@ -30,7 +31,7 @@ async function fetchOne(asset: string): Promise<SpotPrice | null> {
     const body = (await res.json()) as { data?: { amount?: string } };
     const amount = body.data?.amount ? parseFloat(body.data.amount) : NaN;
     if (!Number.isFinite(amount)) return null;
-    return { asset, price: amount };
+    return { asset, price: amount, receivedAt: new Date() };
   } catch (err) {
     logger.warn({ asset, err: (err as Error).message }, 'spot price fetch failed');
     return null;

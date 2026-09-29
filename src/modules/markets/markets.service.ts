@@ -8,6 +8,15 @@ import type { MarketFilter } from './markets.repository.js';
 
 /** Serialize a Market row to its API DTO (dates → ISO, JSON passthrough). */
 export function toMarketDto(m: Market) {
+  const executableQuote = m.bestBid != null && m.bestAsk != null ? {
+    best_bid: m.bestBid,
+    best_ask: m.bestAsk,
+    midpoint: (m.bestBid + m.bestAsk) / 2,
+    spread: m.bestAsk - m.bestBid,
+    depth_within_1c_usd: m.depthWithin1cUsd,
+    observed_at: m.bookUpdatedAt?.toISOString() ?? null,
+    source: 'polymarket_clob',
+  } : null;
   return {
     id: m.id,
     external_id: m.externalId,
@@ -21,9 +30,49 @@ export function toMarketDto(m: Market) {
     asset: m.asset,
     structure: m.structure ?? null,
     probability: m.rawProbability,
+    executable_quote: executableQuote,
     volume_usd: m.volumeUsd,
     liquidity_usd: m.liquidityUsd,
     expires_at: m.expiresAt?.toISOString() ?? null,
+    provenance: {
+      contract: {
+        source: m.source,
+        source_market_id: m.externalId,
+        slug: m.slug,
+        ingested_at: m.lastIngestedAt.toISOString(),
+      },
+      event_semantics: m.structure ?? null,
+      displayed_probability: {
+        value: m.rawProbability,
+        source: 'polymarket_market_payload',
+        canonical_fit_input: false,
+      },
+      canonical_fit_quote: executableQuote ? {
+        field: 'executable_quote.midpoint',
+        value: executableQuote.midpoint,
+        source: executableQuote.source,
+        observed_at: executableQuote.observed_at,
+      } : null,
+      resolution_reference: {
+        source: m.referenceSource,
+        price: m.referencePrice,
+        observed_at: m.referenceObservedAt?.toISOString() ?? null,
+        observation_started_at: m.observationStartedAt?.toISOString() ?? null,
+        window_seconds: m.referenceWindowSeconds,
+      },
+      barrier_path: {
+        state: m.barrierState,
+        checked_through: m.barrierCheckedThrough?.toISOString() ?? null,
+        extreme_price: m.barrierExtremePrice,
+        hit_at: m.barrierHitAt?.toISOString() ?? null,
+      },
+      holder_snapshot: {
+        sync_status: m.holderSyncStatus ?? (m.holderData ? 'LEGACY_AVAILABLE' : 'NEVER_ATTEMPTED'),
+        source_captured_at: m.holderDataCapturedAt?.toISOString() ?? null,
+        synced_at: m.holderSyncedAt?.toISOString() ?? null,
+        last_attempted_at: m.holderSyncAttemptedAt?.toISOString() ?? null,
+      },
+    },
     updated_at: m.updatedAt.toISOString(),
     created_at: m.createdAt.toISOString(),
   };
@@ -36,6 +85,7 @@ function toSnapshotDto(s: MarketSnapshot) {
     liquidity_usd: s.liquidityUsd,
     best_bid: s.bestBid,
     best_ask: s.bestAsk,
+    depth_within_1c_usd: s.depthWithin1cUsd,
     captured_at: s.capturedAt.toISOString(),
   };
 }

@@ -4,17 +4,18 @@ import { createChart, ColorType, LineStyle, CrosshairMode, type IChartApi, type 
 import { usd, num } from '@/lib/format';
 
 // Real TradingView candles (lightweight-charts) with our market-implied
-// support/resistance levels overlaid as native price lines, coloured by tier:
+// exact-settlement terminal and barrier-held levels overlaid as native price lines:
 //   decent → yellow · strong → orange · very_strong → red.
 
 type Candle = { time: number; open: number; high: number; low: number; close: number };
-type Level = { price: number; certainty: number; strength: string };
+type Level = { price: number; certainty: number; strength: string; basis?: 'terminal' | 'barrier'; event?: string };
 
 const TF = {
   hourly: { label: '6H', binance: '5m', limit: 72, cbGran: 300 },
   daily: { label: '24H', binance: '15m', limit: 96, cbGran: 900 },
   weekly: { label: '7D', binance: '1h', limit: 168, cbGran: 3600 },
   monthly: { label: '30D', binance: '4h', limit: 180, cbGran: 21600 },
+  longer: { label: 'Long', binance: '1d', limit: 180, cbGran: 86400 },
 } as const;
 type TfKey = keyof typeof TF;
 
@@ -47,9 +48,12 @@ export default function LevelsHeatmap({ lv, asset }: { lv: any; asset: string })
   const linesRef = useRef<IPriceLine[]>([]);
   const [status, setStatus] = useState('loading price…');
 
+  const canonical = Array.isArray(lv);
+  const windowFor = (k: TfKey) => canonical ? lv.find((x: any) => x.bucket === k) : lv?.[k];
   const available = (Object.keys(TF) as TfKey[]).filter((k) => {
-    const w = lv?.[k];
-    return w && ((w.support?.length) || (w.resistance?.length) || (w.range && (w.range.decent || w.range.strong || w.range.very_strong)));
+    const w = windowFor(k);
+    const range = canonical ? w?.range_bands : w?.range;
+    return w && ((w.support?.length) || (w.resistance?.length) || (w.barrier_support?.length) || (w.barrier_resistance?.length) || (range && (range.decent || range.strong || range.very_strong)));
   });
   const [tfSel, setTfSel] = useState<TfKey | ''>('');
   const tf: TfKey = tfSel && available.includes(tfSel) ? tfSel : available.includes('daily') ? 'daily' : available[0] || 'daily';
@@ -86,22 +90,24 @@ export default function LevelsHeatmap({ lv, asset }: { lv: any; asset: string })
     return () => { on = false; };
   }, [asset, tf]);
 
-  // (re)draw S/R + range + spot as price lines
+  // (re)draw terminal levels, barrier-held levels and ranges as distinct lines.
   useEffect(() => {
     const s = seriesRef.current;
     if (!s) return;
     linesRef.current.forEach((l) => s.removePriceLine(l));
     linesRef.current = [];
-    const w = lv?.[tf];
+    const w = windowFor(tf);
     if (!w) return;
     const add = (price: number, color: string, lineWidth: 1 | 2, lineStyle: LineStyle, title: string) =>
       linesRef.current.push(s.createPriceLine({ price, color, lineWidth, lineStyle, axisLabelVisible: true, title }));
 
-    (w.support || []).forEach((l: Level) => add(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Support · ${num(l.certainty * 100, 0)}%`));
-    (w.resistance || []).forEach((l: Level) => add(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Resistance · ${num(l.certainty * 100, 0)}%`));
+    (w.support || []).forEach((l: Level) => add(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Finish above · ${num(l.certainty * 100, 0)}%`));
+    (w.resistance || []).forEach((l: Level) => add(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Finish below · ${num(l.certainty * 100, 0)}%`));
+    (w.barrier_support || []).forEach((l: Level) => add(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Dashed, `No dip to · ${num(l.certainty * 100, 0)}%`));
+    (w.barrier_resistance || []).forEach((l: Level) => add(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Dashed, `Not reach · ${num(l.certainty * 100, 0)}%`));
     // expected-range band edges (dotted, faint, labelled)
     (['decent', 'strong', 'very_strong'] as const).forEach((k) => {
-      const b = w.range?.[k];
+      const b = (canonical ? w.range_bands : w.range)?.[k];
       const tag = k === 'very_strong' ? 'Range (wide)' : k === 'strong' ? 'Range' : 'Range (tight)';
       if (b) { add(b.low, TIER_COLOR[k], 1, LineStyle.Dotted, tag); add(b.high, TIER_COLOR[k], 1, LineStyle.Dotted, tag); }
     });
@@ -123,7 +129,7 @@ export default function LevelsHeatmap({ lv, asset }: { lv: any; asset: string })
               );
             })
           : <span className="sticker">no levels yet</span>}
-        <span className="sticker" style={{ marginLeft: 'auto' }}>{lv?.[tf] ? `${lv[tf].market_count} markets · live ${asset} price` : ''}{status ? ' · ' + status : ''}</span>
+        <span className="sticker" style={{ marginLeft: 'auto' }}>{windowFor(tf) ? `${canonical ? 'exact settlement' : `${windowFor(tf).market_count} markets`} · live ${asset} price` : ''}{status ? ' · ' + status : ''}</span>
       </div>
 
       <div ref={elRef} style={{ width: '100%', height: 480, borderRadius: 12, overflow: 'hidden', border: '1px solid var(--line)' }} />
@@ -132,7 +138,7 @@ export default function LevelsHeatmap({ lv, asset }: { lv: any; asset: string })
         <span><i style={{ background: TIER_COLOR.decent }} />Decent</span>
         <span><i style={{ background: TIER_COLOR.strong }} />Strong</span>
         <span><i style={{ background: TIER_COLOR.very_strong }} />Very strong</span>
-        <span className="muted">· solid = support/resistance · dotted = expected range · green/red axis tag = live price · TradingView Lightweight Charts</span>
+        <span className="muted">· solid = terminal event · dashed = barrier-held event · dotted = terminal range · exact settlement only</span>
       </div>
     </div>
   );

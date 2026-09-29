@@ -1,0 +1,11 @@
+# Research-only dependencies.
+#
+# HARD RULE: nothing here may be added to any production requirement / package.json.
+# Production is TypeScript and must run with zero knowledge that this folder exists.
+pandas==2.2.3
+numpy==1.26.4
+scipy==1.13.1
+scikit-learn==1.5.2
+matplotlib==3.9.2
+jupyter==1.1.1
+pyarrow==17.0.0

@@ -2,6 +2,10 @@ node_modules
 **/node_modules
 dist
 **/dist
+.next
+**/.next
+*.tsbuildinfo
+**/*.tsbuildinfo
 .git
 .gitignore
 .kamal
@@ -10,7 +14,6 @@ dist
 *.log
 coverage
 monitoring
-dashboard
 .claude
 *.md
 Dockerfile

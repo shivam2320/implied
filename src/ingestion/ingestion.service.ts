@@ -5,9 +5,11 @@ import { invalidate } from '../lib/cache.js';
 import { publishEvent } from '../realtime/eventBus.js';
 import { RealtimeEvents, type NormalizedMarket } from '../types/domain.js';
 import { getMarketSource } from './polymarket.client.js';
+import { fetchClobBooks } from './clob.client.js';
 import { normalizeBatch } from './normalizer.js';
 import { fetchSpotPrices } from './price.client.js';
 import { syncHoldersBatch } from './holders.sync.js';
+import { fetchOfficialReferencePrices, hydrateBarrierPathStates, hydrateCapturedChainlinkReferences } from './referencePrice.client.js';
 
 // Only snapshot when probability moved materially — keeps the time-series dense
 // with signal and sparse with noise. (Volume is not a snapshot gate: low-volume
@@ -18,6 +20,7 @@ export interface IngestionStats {
   fetched: number;
   upserted: number;
   snapshotsWritten: number;
+  quoteObservationsWritten: number;
   expiredClosed: number;
   changedMarkets: string[];
   durationMs: number;
@@ -33,9 +36,33 @@ export async function runIngestionCycle(): Promise<IngestionStats> {
 
   const raw = await source.fetchMarkets();
   const normalized = normalizeBatch(raw);
+  const clobBooks = await fetchClobBooks(normalized);
+  for (const market of normalized) {
+    const book = market.clobTokenId ? clobBooks.get(market.clobTokenId) : null;
+    if (!book) continue;
+    market.bestBid = book.bestBid;
+    market.bestAsk = book.bestAsk;
+    market.depthWithin1cUsd = book.depthWithin1cUsd;
+    market.bidDepthWithin1cUsd = book.bidDepthWithin1cUsd;
+    market.askDepthWithin1cUsd = book.askDepthWithin1cUsd;
+    market.bookUpdatedAt = book.updatedAt;
+    market.bookReceivedAt = book.receivedAt;
+    market.bookObservedAtSource = book.observedAtSource;
+  }
+  const referencePrices = await fetchOfficialReferencePrices(normalized);
+  for (const market of normalized) {
+    const reference = referencePrices.get(market.externalId);
+    if (!reference) continue;
+    market.referencePrice = reference.price;
+    market.referenceSource = reference.source;
+    market.referenceObservedAt = reference.observedAt;
+  }
+  await hydrateCapturedChainlinkReferences(normalized);
+  await hydrateBarrierPathStates(normalized);
 
   let upserted = 0;
   let snapshotsWritten = 0;
+  let quoteObservationsWritten = 0;
   const changedMarkets: string[] = [];
 
   // Process sequentially-ish in chunks to bound DB concurrency. Markets are
@@ -47,6 +74,7 @@ export async function runIngestionCycle(): Promise<IngestionStats> {
     for (const r of results) {
       if (r.upserted) upserted += 1;
       if (r.snapshotWritten) snapshotsWritten += 1;
+      if (r.quoteObservationWritten) quoteObservationsWritten += 1;
       if (r.changed && r.marketId) {
         changedMarkets.push(r.marketId);
         await publishEvent(RealtimeEvents.MarketUpdated, {
@@ -93,6 +121,7 @@ export async function runIngestionCycle(): Promise<IngestionStats> {
     fetched: raw.length,
     upserted,
     snapshotsWritten,
+    quoteObservationsWritten,
     expiredClosed: expired,
     changedMarkets,
     durationMs: Date.now() - startedAt,
@@ -117,6 +146,7 @@ async function expireStaleMarkets(): Promise<number> {
 interface UpsertResult {
   upserted: boolean;
   snapshotWritten: boolean;
+  quoteObservationWritten: boolean;
   changed: boolean;
   marketId?: string;
   externalId: string;
@@ -131,7 +161,7 @@ const SURPRISE_THRESHOLD = 0.08;
 async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
   const existing = await prisma.market.findUnique({
     where: { externalId: m.externalId },
-    select: { id: true, rawProbability: true, volumeUsd: true },
+    select: { id: true, rawProbability: true, volumeUsd: true, bestBid: true, bestAsk: true, depthWithin1cUsd: true },
   });
 
   const data: Prisma.MarketUncheckedCreateInput = {
@@ -147,6 +177,21 @@ async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
     asset: m.asset,
     structure: m.structure as unknown as Prisma.InputJsonValue,
     rawProbability: m.rawProbability,
+    clobTokenId: m.clobTokenId,
+    bestBid: m.bestBid,
+    bestAsk: m.bestAsk,
+    depthWithin1cUsd: m.depthWithin1cUsd,
+    bookUpdatedAt: m.bookUpdatedAt,
+    bookReceivedAt: m.bookReceivedAt,
+    observationStartedAt: m.observationStartedAt,
+    referencePrice: m.referencePrice,
+    referenceSource: m.referenceSource,
+    referenceWindowSeconds: m.referenceWindowSeconds,
+    referenceObservedAt: m.referenceObservedAt,
+    barrierState: m.barrierState,
+    barrierCheckedThrough: m.barrierCheckedThrough,
+    barrierExtremePrice: m.barrierExtremePrice,
+    barrierHitAt: m.barrierHitAt,
     volumeUsd: m.volumeUsd,
     liquidityUsd: m.liquidityUsd,
     expiresAt: m.expiresAt,
@@ -164,6 +209,23 @@ async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
       asset: data.asset,
       structure: data.structure,
       rawProbability: data.rawProbability,
+      clobTokenId: data.clobTokenId,
+      bestBid: data.bestBid,
+      bestAsk: data.bestAsk,
+      depthWithin1cUsd: data.depthWithin1cUsd,
+      bookUpdatedAt: data.bookUpdatedAt,
+      bookReceivedAt: data.bookReceivedAt,
+      observationStartedAt: data.observationStartedAt,
+      // Once captured, an official fixing is immutable. A temporary upstream
+      // failure must not erase it on the next ingestion cycle.
+      referencePrice: m.referencePrice ?? undefined,
+      referenceSource: data.referenceSource,
+      referenceWindowSeconds: data.referenceWindowSeconds,
+      referenceObservedAt: m.referenceObservedAt ?? undefined,
+      barrierState: m.barrierState ?? undefined,
+      barrierCheckedThrough: m.barrierCheckedThrough ?? undefined,
+      barrierExtremePrice: m.barrierExtremePrice ?? undefined,
+      barrierHitAt: m.barrierHitAt ?? undefined,
       volumeUsd: data.volumeUsd,
       liquidityUsd: data.liquidityUsd,
       expiresAt: data.expiresAt,
@@ -177,9 +239,15 @@ async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
     m.rawProbability != null &&
     (existing?.rawProbability == null ||
       Math.abs(m.rawProbability - existing.rawProbability) >= PROB_EPSILON);
+  const quoteMoved =
+    m.bestBid != null && m.bestAsk != null &&
+    (existing?.bestBid == null || existing.bestAsk == null ||
+      Math.abs(m.bestBid - existing.bestBid) >= 0.001 ||
+      Math.abs(m.bestAsk - existing.bestAsk) >= 0.001 ||
+      Math.abs((m.depthWithin1cUsd ?? 0) - (existing.depthWithin1cUsd ?? 0)) >= 100);
 
   let snapshotWritten = false;
-  if (m.rawProbability != null && (probMoved || existing == null)) {
+  if (m.rawProbability != null && (probMoved || quoteMoved || existing == null)) {
     await prisma.marketSnapshot.create({
       data: {
         marketId: market.id,
@@ -188,9 +256,38 @@ async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
         liquidityUsd: m.liquidityUsd,
         bestBid: m.bestBid,
         bestAsk: m.bestAsk,
+        depthWithin1cUsd: m.depthWithin1cUsd,
       },
     });
     snapshotWritten = true;
+  }
+
+  // Shadow research capture: every distinct source book timestamp is retained,
+  // independently of the sparse MarketSnapshot movement gate.
+  let quoteObservationWritten = false;
+  if (
+    m.clobTokenId && m.bestBid != null && m.bestAsk != null && m.bestBid < m.bestAsk &&
+    m.bookUpdatedAt && m.bookReceivedAt && m.bookObservedAtSource &&
+    m.bidDepthWithin1cUsd != null && m.askDepthWithin1cUsd != null && m.depthWithin1cUsd != null
+  ) {
+    const inserted = await prisma.clobQuoteObservation.createMany({
+      data: [{
+        marketId: market.id,
+        tokenId: m.clobTokenId,
+        bestBid: m.bestBid,
+        bestAsk: m.bestAsk,
+        midpoint: (m.bestBid + m.bestAsk) / 2,
+        spread: m.bestAsk - m.bestBid,
+        bidDepthWithin1cUsd: m.bidDepthWithin1cUsd,
+        askDepthWithin1cUsd: m.askDepthWithin1cUsd,
+        depthWithin1cUsd: m.depthWithin1cUsd,
+        observedAt: m.bookUpdatedAt,
+        receivedAt: m.bookReceivedAt,
+        observedAtSource: m.bookObservedAtSource,
+      }],
+      skipDuplicates: true,
+    });
+    quoteObservationWritten = inserted.count > 0;
   }
 
   const surpriseDelta =
@@ -201,6 +298,7 @@ async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
   return {
     upserted: existing == null,
     snapshotWritten,
+    quoteObservationWritten,
     changed: probMoved || existing == null,
     marketId: market.id,
     externalId: m.externalId,
@@ -222,7 +320,7 @@ async function recordSpotPrices(assets: string[]): Promise<void> {
     return;
   }
   await prisma.priceTick.createMany({
-    data: prices.map((p) => ({ asset: p.asset, price: p.price, source: 'coinbase' })),
+    data: prices.map((p) => ({ asset: p.asset, price: p.price, source: 'coinbase', at: p.receivedAt })),
   });
   logger.info({ assets: prices.map((p) => p.asset) }, 'recorded live spot prices');
 }

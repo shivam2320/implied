@@ -2,12 +2,15 @@
 
 **Real-time crypto prediction-market intelligence engine.** Implied ingests
 prediction markets from Polymarket and transforms raw probabilities into
-**implied prices, volatility expectations, sentiment, probability distributions,
-narratives and trading signals** — exposed through an API-first, low-latency,
+**implied distributions, ranges, dispersion, skew, repricing, flow and market
+structure measurements** — exposed through an API-first, low-latency,
 event-driven backend.
 
-This is infrastructure, not a dashboard: think Bloomberg/Kaiko/Amberdata-style
-quant tooling for prediction-market data.
+The public product is descriptive: it does not publish entries, position
+directions or trading recommendations.
+
+This is an API-first intelligence platform with a bundled dashboard: think
+Bloomberg/Kaiko/Amberdata-style quant tooling built from prediction-market data.
 
 ---
 
@@ -19,7 +22,7 @@ quant tooling for prediction-market data.
 - [Quick start](#quick-start)
 - [Data model](#data-model)
 - [Analytics engine (the moat)](#analytics-engine-the-moat)
-- [Signal generation](#signal-generation)
+- [Public product contract](#public-product-contract)
 - [REST API](#rest-api)
 - [WebSocket streaming](#websocket-streaming)
 - [Queues & scheduling](#queues--scheduling)
@@ -49,8 +52,8 @@ quant tooling for prediction-market data.
                          └───────────────────────┬──────────────────────┘
                                                  │ analytics bundles
                          ┌───────────────────────▼──────────────────────┐
-   SIGNAL GENERATOR      │  divergence / breakout / narrative signals     │
-                         │  de-duped + TTL'd, persisted to Postgres       │
+   METRIC SURFACES       │  exact-settlement distributions · flow · skew  │
+                         │  quality diagnostics · calibration history     │
                          └───────────────────────┬──────────────────────┘
                                                  │ events
    REALTIME BUS  ────────────────► Redis pub/sub ────────────────► WebSocket fanout
@@ -106,14 +109,12 @@ implied/
 │   │   ├── expectedPrice.engine.ts
 │   │   ├── volatility.engine.ts
 │   │   ├── sentiment.engine.ts  # sentiment + breakout
-│   │   ├── divergence.engine.ts
 │   │   ├── narrative.engine.ts
 │   │   └── analytics.service.ts # loads data, runs engines, persists
-│   ├── signals/signal.generator.ts
 │   ├── realtime/                # event bus + websocket gateway
 │   ├── queue/                   # BullMQ queues, workers, scheduler, worker entry
 │   ├── modules/                 # REST modules (repo → service → routes)
-│   │   ├── markets/  assets/  signals/  narratives/  volatility/
+│   │   ├── markets/  assets/  narratives/  volatility/  insights/
 │   ├── api/                     # shared schemas + system/health routes
 │   ├── plugins/                 # auth, error handler
 │   ├── app.ts                   # Fastify assembly
@@ -138,12 +139,19 @@ cp .env.example .env                      # defaults work for local
 ```bash
 pnpm install
 pnpm prisma generate
-pnpm prisma db push          # or: pnpm prisma migrate dev
+pnpm prisma:deploy           # migration-managed schema
 pnpm seed                    # provisions a demo API key + warms data
 ```
 
 `pnpm seed` prints a one-time `imp_…` API key. For local dev you can also use the
 bootstrap key from `.env` (`API_KEYS=dev-local-key:institutional`).
+
+If an older database was created with `prisma db push`, `migrate deploy` reports
+P3005 because it has no migration ledger. Do not erase it. First compare that
+database to `prisma/schema.prisma`, then mark only the migrations whose schema is
+already present with `pnpm exec prisma migrate resolve --applied <migration>`.
+After the baseline is recorded, run `pnpm prisma:deploy`. New installations must
+use migrations, not `db push`.
 
 ### 3. Run
 
@@ -151,14 +159,14 @@ bootstrap key from `.env` (`API_KEYS=dev-local-key:institutional`).
 # Terminal A — API (HTTP + WebSocket)
 pnpm dev
 
-# Terminal B — worker (ingestion + analytics + signals on a schedule)
+# Terminal B — worker (ingestion + analytics on a schedule)
 pnpm dev:worker
 ```
 
 No worker? Run the whole pipeline once on demand:
 
 ```bash
-pnpm ingest:once 8           # 8 ingestion cycles, then analytics + signals
+pnpm ingest:once 8           # 8 ingestion cycles, then analytics
 ```
 
 ### 4. Explore
@@ -168,7 +176,7 @@ pnpm ingest:once 8           # 8 ingestion cycles, then analytics + signals
 
 ```bash
 curl -H "x-api-key: dev-local-key" "localhost:4000/v1/assets/btc" | jq
-curl -H "x-api-key: dev-local-key" "localhost:4000/v1/signals?min_confidence=0.7" | jq
+curl -H "x-api-key: dev-local-key" "localhost:4000/v1/assets/btc/market-state" | jq
 ```
 
 ### Full stack in containers
@@ -189,11 +197,15 @@ Defined in [`prisma/schema.prisma`](prisma/schema.prisma):
   (+ best bid/ask). The substrate for momentum, volatility and divergence.
 - **AssetAnalytics** — one rolled-up row per `(asset, horizon)`: expected price,
   CI, volatility score/regime, sentiment, breakout, full distribution JSON.
-- **Signal** — typed trading signals with confidence, strength, reason,
-  evidence, `dedupeKey`, TTL, and a join to triggering markets.
+- **ImpliedDistributionSnapshot** — reconstructible exact-settlement mixture,
+  quantiles, quality diagnostics and methodology version.
+- **Signal / SignalOutcome** — archived schema mappings retained only so existing
+  database rows are not destructively dropped; no runtime producer, route,
+  evaluator or realtime event uses them.
 - **Narrative** — macro themes aggregated across many markets (aggregate
   probability, momentum, conviction, history).
-- **PriceTick** — reference spot prices (used by the divergence engine).
+- **PriceTick** — timestamped reference spot prices used for distribution anchors,
+  realized evaluation, volatility context and spot co-movement.
 - **ApiKey** — hashed keys, tiers, per-key rate limits.
 
 ---
@@ -209,7 +221,6 @@ are deterministic and unit-testable.
 | **Volatility**     | distribution shape + up/down odds   | volatility score (0–1), regime (LOW…EXTREME), expected move %   |
 | **Sentiment**      | directional/upside markets + series | score (−1…1), label, momentum, acceleration, conviction         |
 | **Breakout**       | upside `HIT_PRICE` markets          | breakout probability (0–1), momentum-boosted                    |
-| **Divergence**     | sentiment/vol vs spot series        | bullish/bearish divergence, vol expansion/compression           |
 | **Narrative**      | event/macro markets, keyworded      | aggregate prob, momentum, conviction per theme                  |
 
 **Expected price** reconstructs a histogram from range markets (closing
@@ -221,23 +232,14 @@ up the rate.
 
 ---
 
-## Signal generation
+## Public product contract
 
-Each analytics cycle drafts signals, then **de-duplicates** them via a
-`dedupeKey = type:asset:timeBucket` so a persistent condition refreshes one row
-instead of spamming new ones. Newly-created signals broadcast `signal.created`.
-
-| Signal                    | Fires when…                                                       |
-| ------------------------- | ----------------------------------------------------------------- |
-| `BULLISH_DIVERGENCE`      | sentiment bullish + rising while spot lags                        |
-| `BEARISH_DIVERGENCE`      | sentiment bearish + falling while spot holds up                   |
-| `VOLATILITY_EXPANSION`    | implied vol ≫ realized spot vol (vol underpriced)                 |
-| `VOLATILITY_COMPRESSION`  | realized spot vol ≫ implied vol (vol overpriced)                  |
-| `BREAKOUT_MOMENTUM`       | upside breakout odds elevated **and** rising                      |
-| `NARRATIVE_ACCELERATION`  | a narrative's aggregate probability moves fast with conviction    |
-
-Every signal carries `confidence`, `strength`, a human `reason`, and an
-`evidence` object with the underlying metric values.
+The public API and dashboard expose observed, derived, fitted and experimental
+measurements—not trade entries, position directions or recommendations. Users
+can combine the raw and featured metrics according to their own methodology.
+Archived signal tables may remain in an existing database to preserve historical
+rows, but the application contains no signal route, producer, evaluator or
+realtime event.
 
 ---
 
@@ -252,14 +254,70 @@ Base path `/v1`. All routes require `x-api-key` (or `Authorization: Bearer`).
 | GET    | `/markets/:id`             | Market detail + snapshots + momentum                     |
 | GET    | `/assets`                  | All assets with current analytics                        |
 | GET    | `/assets/:asset`           | Expected price, volatility, sentiment, breakout, curve   |
-| GET    | `/signals`                 | Live signals — filter by asset/type/status/min_confidence |
-| GET    | `/signals/:id`             | Signal detail                                            |
+| GET    | `/assets/:asset/market-state` | Canonical exact-settlement market-state measurements  |
+| GET    | `/assets/:asset/distribution` | Reconstructible fitted terminal-price distribution    |
+| GET    | `/assets/:asset/dashboard` | Atomic exact-settlement dashboard contract, including immutable fit-input provenance and timestamped current raw-chain quotes |
+| GET    | `/cross-asset/market-states` | Market states aligned by exact settlement, analytics cycle and model version; missing assets remain unavailable |
+| GET    | `/assets/:asset/term-structure` | Exact-settlement term structure                       |
+| GET    | `/assets/:asset/featured-metrics` | Featured measurements; recommendation is always null |
+| GET    | `/assets/:asset/model-health` | Statistical calibration gates for PIT, coverage, centering and tails |
+| GET    | `/assets/:asset/level-health` | Exact Poisson-binomial gates for declared level probabilities |
+| GET    | `/model/debias-health`         | Leakage-safe debias calibration + rolling OOS check    |
+| GET    | `/model/classification-audit`  | Classification, extraction and rejection audit         |
+| GET    | `/model/production-health`     | Freshness, availability and realized-price lag          |
 | GET    | `/narratives`              | Active narratives with momentum & conviction             |
 | GET    | `/volatility`              | Volatility expectations across assets (filter by regime) |
 | GET    | `/volatility/:asset`       | Volatility expectation for one asset                     |
 
 Operational (unversioned): `GET /health`, `GET /ready`, `POST /system/ingest`,
 `POST /system/recompute`.
+
+Canonical distribution routes accept `series_id=BTC:<expiry_epoch_ms>` or an
+ISO-8601 `expires_at`. Distribution, market state, tail surface, history and the
+fitted feature surface then refer to that same settlement. `term-structure` is
+the explicit cross-expiry exception.
+
+Dashboard contract `exact-settlement-dashboard@3` keeps two quote states explicit:
+`raw_markets[].executable_quote` is the latest persisted CLOB book and carries its
+own observation time, while `raw_markets[].selected_fit_input` is the immutable
+native quote, fitter transformation, debiased probability and weight used by the
+selected distribution snapshot. The distribution provenance also records its
+spot source/time, model family/version and complete input-constraint set. Current
+quotes are never silently relabelled as historical fit inputs.
+
+Holder snapshots likewise distinguish the upstream `captured_at` from the local
+`synced_at`. Derived holder-cohort measurements require source age within
+`HOLDERS_MAX_DATA_AGE_MS`; stale observations remain visible with a reason code
+for audit. Failed refreshes retain the last good snapshot and use
+`HOLDERS_ERROR_RETRY_MS` backoff instead of monopolizing every refresh batch.
+
+Cross-asset distribution comparisons use contract
+`cross-asset-exact-alignment@1`. The selected asset and exact series define the
+anchor. A peer is included only when its quality-gated fit has the identical
+settlement timestamp, worker-cycle timestamp and model version. The API reports
+coverage and per-asset reason codes; it never substitutes a nearby maturity or
+an earlier fit. Spot co-movement remains a separate observed-price domain.
+
+The dashboard navigation is organized by measurement ownership: market
+structure, market activity, market context, and quality. Asset, exact
+settlement, fit observation time, model version and fit availability remain in
+the persistent context bar. Nearby maturities are not substituted when moving
+between pages. Holder views and cross-asset views each have one canonical page.
+Asset, page and explicit series are encoded in the URL so a dashboard context can be
+reloaded or shared without putting API credentials in the URL.
+
+Model-health contract decisions use independent exact settlements, not every
+minute-by-minute refit. Distribution gates report 99% Wilson intervals and
+exact binomial tests; the ten-bin PIT diagnostic uses Pearson's uniformity test
+only after 50 independent outcomes. Tail symmetry is tested conditional on
+observed tail events. Level calibration keeps one frozen declaration per exact
+settlement/event/tier and compares heterogeneous declared probabilities with an
+exact Poisson-binomial test. A gate fails only when the deviation clears both a
+published practical-effect threshold and `p <= 0.01`; material but unresolved
+estimates are warnings, and smaller samples remain explicitly insufficient.
+Passing means no material miscalibration was detected under the stated gate—it
+is not proof of calibration. Serial dependence is disclosed as unadjusted, and
+direction-label match is diagnostic only and excluded from the overall gate.
 
 **Example — `GET /v1/assets/btc`:**
 
@@ -278,41 +336,32 @@ Operational (unversioned): `GET /health`, `GET /ready`, `POST /system/ingest`,
 }
 ```
 
-**Example — `GET /v1/signals`:**
-
-```json
-{
-  "data": [
-    {
-      "signal": "bullish_divergence",
-      "asset": "ETH",
-      "confidence": 0.84,
-      "reason": "ETF approval odds increasing while ETH underreacts",
-      "created_at": "2026-05-30T12:30:00Z"
-    }
-  ]
-}
-```
-
 Errors are a stable envelope: `{ "error": { "code", "message", "details?" } }`.
 
 ---
 
 ## WebSocket streaming
 
-Connect to `ws://localhost:4000/ws/stream`. On connect you're subscribed to all
-channels; refine with a `subscribe` message.
+Connect to `ws://localhost:4000/ws/stream`. Connections start with no event
+subscription; send an explicit replacement subscription scoped to the assets
+and descriptive channels you need. The stream is an invalidation/event-tape
+surface—not a second metric API. Refetch the authenticated canonical HTTP
+endpoint after `measurements.updated`.
 
 ```jsonc
 // → client
-{ "action": "subscribe", "channels": ["signal.created", "volatility.changed"], "assets": ["BTC", "ETH"] }
+{ "action": "subscribe", "channels": ["measurements.updated", "market.updated", "volatility.changed"], "assets": ["BTC", "ETH"] }
 // ← server (envelope)
-{ "event": "signal.created", "data": { "signal": "breakout_momentum", "asset": "BTC", ... }, "ts": "..." }
+{ "version": 1, "id": "...", "event": "volatility.changed", "data": { "asset": "BTC", "from": "LOW", "to": "NORMAL" }, "ts": "..." }
 ```
 
-Events: `market.updated`, `signal.created`, `volatility.changed`,
-`narrative.shifted`. Fanout is backed by Redis pub/sub, so events published by
-the **worker** process reach clients connected to any **API** process.
+Public descriptive events: `measurements.updated`, `market.updated`,
+`volatility.changed`, `distribution.shifted`, `surprise.detected`,
+`narrative.shifted` and `regime.changed`. The protocol has no recommendation or
+trade-candidate channel. Event ids support client-side duplicate suppression; fanout
+is backed by Redis pub/sub, so events published by the **worker** process reach
+clients connected to any **API** process. The gateway sends a ping every 30
+seconds and terminates peers that miss a complete heartbeat interval.
 
 ---
 
@@ -322,12 +371,12 @@ BullMQ repeatable jobs replace OS cron and survive restarts (the schedule lives
 in Redis):
 
 - `implied-ingestion` → poll markets every `INGESTION_POLL_INTERVAL_MS`
-- `implied-analytics` → recompute analytics + narratives + signals every
+- `implied-analytics` → recompute analytics + descriptive metric surfaces every
   `ANALYTICS_INTERVAL_MS`
 
 Both workers are single-flight (`concurrency: 1`) to avoid overlapping writes.
 Ingestion writes a snapshot only when probability/volume move beyond a threshold
-(dedup), keeping the time-series dense with signal and sparse with noise.
+(dedup), keeping the time-series dense with information and sparse with noise.
 
 ---
 
@@ -344,6 +393,21 @@ Ingestion writes a snapshot only when probability/volume move beyond a threshold
 - **Resilience** — cache reads/writes degrade gracefully; upstream failures are
   typed `UpstreamError`s.
 
+### Release verification
+
+```bash
+pnpm test        # deterministic analytics and source-contract tests
+pnpm test:api    # assembled Fastify app against local PostgreSQL + Redis
+pnpm verify      # tests, API integration, types, lint, builds, Prisma and diff checks
+```
+
+`pnpm test:api` uses `RELEASE_API_KEY` when set and otherwise the local
+`dev-local-key`. It exercises the atomic dashboard contract and every auxiliary
+HTTP request group used by the dashboard. Browser verification is the final
+release step after `pnpm verify`: load the production dashboard, traverse every
+navigation page, change asset and exact settlement, and confirm that the browser
+console and failed-request list remain empty.
+
 ---
 
 ## Configuration
@@ -356,7 +420,7 @@ All env is validated at boot (see [`src/config`](src/config/index.ts)).
 | `DATABASE_URL`               | —                        | PostgreSQL connection string           |
 | `REDIS_URL`                  | `redis://localhost:6379` | cache + pub/sub + BullMQ               |
 | `INGESTION_POLL_INTERVAL_MS` | `30000`                  | market poll cadence                    |
-| `ANALYTICS_INTERVAL_MS`      | `60000`                  | analytics/signals cadence              |
+| `ANALYTICS_INTERVAL_MS`      | `60000`                  | analytics cadence                      |
 | `API_KEYS`                   | `dev-local-key:…`        | bootstrap keys `key:tier,…`            |
 | `AUTH_DISABLED`              | `false`                  | bypass auth for local hacking          |
 | `RATE_LIMIT_MAX`             | `300`                    | requests per window                    |

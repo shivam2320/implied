@@ -24,6 +24,9 @@ export interface RepricingInput {
   volumeUsd: number; // lifetime cumulative volume (last-resort weight only)
   volume24h?: number | null; // recent 24h volume — preferred capital weight
   liquidity?: number | null; // current order-book depth — fallback capital weight
+  expiresAt?: string | null;
+  marketType?: string | null;
+  structure?: unknown;
   series: SeriesPoint[]; // chronological snapshots (epoch ms)
 }
 
@@ -52,6 +55,9 @@ export interface RepricingRow {
   change7d: number | null;
   volumeUsd: number;
   repricingScore: number;
+  expiresAt: string | null;
+  marketType: string | null;
+  structure: unknown;
 }
 
 const HOUR = 3_600_000;
@@ -90,6 +96,9 @@ export function computeRepricing(markets: RepricingInput[], now: number): Repric
       change7d: changeOver(m.series, m.probability, now, WINDOWS.d7),
       volumeUsd: Math.round(m.volumeUsd),
       repricingScore,
+      expiresAt: m.expiresAt ?? null,
+      marketType: m.marketType ?? null,
+      structure: m.structure ?? null,
     } satisfies RepricingRow;
   });
 

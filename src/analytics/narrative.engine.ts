@@ -42,7 +42,10 @@ const NARRATIVES: NarrativeDef[] = [
     label: 'Fed rate cuts / easing cycle',
     category: 'MACRO',
     affectedAssets: ['BTC', 'ETH', 'SOL'],
-    match: /(fed|fomc).*(cut|ease|lower)|rate cut/i,
+    // Polymarket phrases these as "Fed decrease interest rates by 25 bps", so
+    // match decrease/cut/ease/lower — word-anchored so "inCREASE"/"hike"/"no
+    // change" don't match, and only genuine easing markets feed the odds.
+    match: /(fed|fomc).*\b(cuts?|lowers?|eas(e|ing)|decreases?)\b|rate cut/i,
   },
   {
     key: 'recession-risk',

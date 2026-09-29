@@ -24,15 +24,21 @@ const EnvSchema = z.object({
 
   POLYMARKET_GAMMA_URL: z.string().url().default('https://gamma-api.polymarket.com'),
   POLYMARKET_CLOB_URL: z.string().url().default('https://clob.polymarket.com'),
-  // Polymarket "Crypto" tag id — used to fetch only crypto markets from Gamma.
+  BINANCE_API_URL: z.string().url().default('https://api.binance.com'),
+  POLYMARKET_RTDS_URL: z.string().url().default('wss://ws-live-data.polymarket.com'),
+  // Polymarket "Crypto" tag id — the main price-market fetch.
   POLYMARKET_CRYPTO_TAG_ID: z.coerce.number().int().positive().default(21),
+  // Extra Gamma tag ids for event/macro markets (Fed, recession, ETF, …) that
+  // feed the narrative engine + market regime. Comma-separated. 100328=Economy,
+  // 833=ETF. These live outside the Crypto tag, so we fetch them explicitly.
+  POLYMARKET_EVENT_TAG_IDS: z.string().default('100328,833'),
   // Max crypto markets to pull per cycle (Gamma caps a page at 100; we paginate).
   POLYMARKET_MARKET_LIMIT: z.coerce.number().int().positive().max(2000).default(300),
   // Reference spot price feed for the divergence/expected-move engines.
   SPOT_PRICE_URL: z.string().url().default('https://api.coinbase.com/v2/prices'),
-  // Holder-composition service (whale/dolphin AUM per outcome). Powers /markets/:id/holders
-  // and feeds real capital into smart-money + confidence.
-  HOLDERS_API_URL: z.string().url().default('https://causal-graph.bk.osirislabs.xyz'),
+  // Polymarket Data API. Its top-100 holder positions are normalized into
+  // whale/dolphin/shrimp AUM per outcome for holder analytics.
+  HOLDERS_API_URL: z.string().url().default('https://data-api.polymarket.com'),
   // Whether the worker refreshes per-market holder data each ingestion cycle.
   HOLDERS_SYNC_ENABLED: z
     .enum(['true', 'false'])
@@ -41,6 +47,10 @@ const EnvSchema = z.object({
   // A market's holder data is refetched once it is older than this (holder
   // composition drifts slowly, so we don't hit the service every cycle).
   HOLDERS_TTL_MS: z.coerce.number().int().positive().default(600_000), // 10 min
+  // Maximum source-snapshot age allowed to power derived holder measurements.
+  HOLDERS_MAX_DATA_AGE_MS: z.coerce.number().int().positive().default(1_800_000), // 30 min
+  // Failed attempts retain the last good snapshot and cool down before retrying.
+  HOLDERS_ERROR_RETRY_MS: z.coerce.number().int().positive().default(120_000), // 2 min
   // Max markets refreshed per ingestion cycle (rolling, staleness-ordered).
   HOLDERS_SYNC_BATCH: z.coerce.number().int().positive().default(40),
   // Concurrent holder fetches within a sync batch.
@@ -86,7 +96,12 @@ export const config = {
   ingestion: {
     gammaUrl: env.POLYMARKET_GAMMA_URL,
     clobUrl: env.POLYMARKET_CLOB_URL,
+    binanceUrl: env.BINANCE_API_URL,
+    rtdsUrl: env.POLYMARKET_RTDS_URL,
     cryptoTagId: env.POLYMARKET_CRYPTO_TAG_ID,
+    eventTagIds: env.POLYMARKET_EVENT_TAG_IDS.split(',')
+      .map((s) => parseInt(s.trim(), 10))
+      .filter((n) => Number.isFinite(n)),
     marketLimit: env.POLYMARKET_MARKET_LIMIT,
     spotPriceUrl: env.SPOT_PRICE_URL,
     pollIntervalMs: env.INGESTION_POLL_INTERVAL_MS,
@@ -96,6 +111,8 @@ export const config = {
     apiUrl: env.HOLDERS_API_URL,
     syncEnabled: env.HOLDERS_SYNC_ENABLED,
     ttlMs: env.HOLDERS_TTL_MS,
+    maxDataAgeMs: env.HOLDERS_MAX_DATA_AGE_MS,
+    errorRetryMs: env.HOLDERS_ERROR_RETRY_MS,
     syncBatch: env.HOLDERS_SYNC_BATCH,
     syncConcurrency: env.HOLDERS_SYNC_CONCURRENCY,
   },

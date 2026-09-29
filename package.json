@@ -5,11 +5,14 @@
   "description": "Implied — real-time crypto prediction market intelligence engine (API-first).",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "dev:worker": "tsx watch src/queue/worker.entry.ts",
+    "test": "tsx --test test/*.test.ts",
+    "test:api": "tsx --test test/api.integration.ts",
+    "verify": "pnpm test && pnpm test:api && pnpm typecheck && pnpm lint && pnpm build && pnpm --dir dashboard build && pnpm exec prisma validate && git diff --check",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/server.js",
     "start:worker": "node dist/src/queue/worker.entry.js",
@@ -21,7 +24,8 @@
     "prisma:push": "prisma db push",
     "prisma:studio": "prisma studio",
     "seed": "tsx prisma/seed.ts",
-    "ingest:once": "tsx scripts/ingest-once.ts"
+    "ingest:once": "tsx scripts/ingest-once.ts",
+    "replay:fit": "tsx scripts/replay-fit.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

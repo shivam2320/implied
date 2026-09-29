@@ -9,8 +9,9 @@ export interface SeriesPoint {
 
 /**
  * Real per-outcome holder capital for a market, distilled from the holders
- * service. "smart" = whale + dolphin + insider AUM (large, informed capital);
- * "retail" = shrimp AUM. Amounts are USD on each binary outcome (yes/no).
+ * service. Legacy internal field names use "smart" for whale + dolphin AUM and
+ * "retail" for shrimp AUM. This is a size cohort split, not evidence of
+ * information advantage. Amounts are USD on each binary outcome (yes/no).
  * Only populated for binary yes/no markets that the holders service tracks.
  */
 export interface MarketHolderData {
@@ -23,6 +24,8 @@ export interface MarketHolderData {
   retailNoAumUsd: number;
   totalAumUsd: number;
   holders: number;
+  /** Raw normalized upstream snapshot retained for descriptive API display. */
+  raw?: unknown;
 }
 
 /** Lightweight market projection the engines operate on (no DB types leak in). */

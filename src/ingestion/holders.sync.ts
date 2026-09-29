@@ -29,28 +29,39 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
  * consume. Returns null unless the market has a binary yes/no book (the only
  * shape with a well-defined directional smart-vs-retail split).
  *
- * Wallet classes partition AUM as whales + dolphins + shrimps + insiders (the
- * `newWallets` class is a cross-cutting overlay and is intentionally ignored to
- * avoid double-counting). "Smart" = whales + dolphins + insiders (large/informed
- * capital); "retail" = shrimps.
+ * Wallet classes partition AUM as whales + dolphins + shrimps. The `newWallets`
+ * class is a cross-cutting overlay and is intentionally ignored to avoid
+ * double-counting. Legacy `smart*` fields contain whales + dolphins (the large
+ * size cohort); `retail*` fields contain shrimps. These are descriptive size
+ * classifications and do not establish information advantage.
  */
 export function distillHolderData(raw: MarketHolders): MarketHolderData | null {
-  const yes = raw.outcomes['yes']?.summary;
-  const no = raw.outcomes['no']?.summary;
+  const find = (label: string) => Object.entries(raw.outcomes).find(([key]) => key.trim().toLowerCase() === label)?.[1].summary;
+  const yes = find('yes');
+  const no = find('no');
   if (!yes || !no) return null;
+  if (typeof yes.aumUsd !== 'number' || !Number.isFinite(yes.aumUsd) || yes.aumUsd < 0) return null;
+  if (typeof no.aumUsd !== 'number' || !Number.isFinite(no.aumUsd) || no.aumUsd < 0) return null;
 
   const smart = (s: NonNullable<typeof yes>): number => {
     const c = s.composition ?? {};
-    return num(c.whales?.aumUsd) + num(c.dolphins?.aumUsd) + num(c.insiders?.aumUsd);
+    return num(c.whales?.aumUsd) + num(c.dolphins?.aumUsd);
   };
   const retail = (s: NonNullable<typeof yes>): number => num(s.composition?.shrimps?.aumUsd);
 
   const yesAum = num(yes.aumUsd);
   const noAum = num(no.aumUsd);
-  const capturedAt = yes.capturedAt ? Date.parse(yes.capturedAt) : Date.now();
+  const captureTimes = [yes.capturedAt, no.capturedAt]
+    .map((value) => value ? Date.parse(value) : NaN)
+    .filter(Number.isFinite);
+  // Use the oldest component timestamp: a two-sided snapshot is only as fresh
+  // as its older outcome. A snapshot without both source timestamps cannot pass
+  // the freshness gate and is not persisted as usable holder data.
+  if (captureTimes.length !== 2) return null;
+  const capturedAt = Math.min(...captureTimes);
 
   return {
-    capturedAt: Number.isFinite(capturedAt) ? capturedAt : Date.now(),
+    capturedAt,
     yesAumUsd: yesAum,
     noAumUsd: noAum,
     smartYesAumUsd: smart(yes),
@@ -59,6 +70,10 @@ export function distillHolderData(raw: MarketHolders): MarketHolderData | null {
     retailNoAumUsd: retail(no),
     totalAumUsd: yesAum + noAum,
     holders: num(yes.holders) + num(no.holders),
+    // The analytics engine consumes only the compact fields above. Retaining
+    // the normalized source snapshot lets API reads expose composition and top
+    // holders without making a synchronous upstream request.
+    raw,
   };
 }
 
@@ -68,13 +83,27 @@ interface StaleMarket {
   externalId: string;
 }
 
+export function holderPayloadMatchesMarket(raw: MarketHolders, market: StaleMarket): boolean {
+  const expectedCondition = market.externalId.trim().toLowerCase();
+  const expectedSlug = market.slug.trim().toLowerCase();
+  const returnedIds = [raw.market.conditionId, raw.market.id]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .map((value) => value.trim().toLowerCase());
+  const returnedSlug = raw.market.slug?.trim().toLowerCase() ?? null;
+  return returnedIds.includes(expectedCondition) || returnedSlug === expectedSlug;
+}
+
 /** Open markets whose holder data is missing or older than the TTL, oldest first. */
 async function findStaleMarkets(limit: number): Promise<StaleMarket[]> {
   const cutoff = new Date(Date.now() - config.holders.ttlMs);
+  const retryCutoff = new Date(Date.now() - config.holders.errorRetryMs);
   return prisma.market.findMany({
     where: {
       status: 'OPEN',
-      OR: [{ holderSyncedAt: null }, { holderSyncedAt: { lt: cutoff } }],
+      AND: [
+        { OR: [{ holderSyncedAt: null }, { holderSyncedAt: { lt: cutoff } }] },
+        { OR: [{ holderSyncAttemptedAt: null }, { holderSyncAttemptedAt: { lt: retryCutoff } }] },
+      ],
     },
     // Nulls-first, then oldest sync — nulls sort ahead under asc in Postgres.
     orderBy: { holderSyncedAt: { sort: 'asc', nulls: 'first' } },
@@ -83,22 +112,41 @@ async function findStaleMarkets(limit: number): Promise<StaleMarket[]> {
   });
 }
 
-async function syncOne(m: StaleMarket): Promise<'stored' | 'empty' | 'error'> {
+async function syncOne(m: StaleMarket): Promise<'stored' | 'empty' | 'invalid' | 'error'> {
+  const attemptedAt = new Date();
   try {
     const raw = await fetchMarketHolders({ slug: m.slug, conditionId: m.externalId });
+    if (raw && !holderPayloadMatchesMarket(raw, m)) {
+      throw new Error('holder payload identity does not match requested market');
+    }
     const distilled = raw ? distillHolderData(raw) : null;
+    const status = !raw ? 'EMPTY' : distilled ? 'AVAILABLE' : 'UNSUPPORTED_OUTCOMES';
     await prisma.market.update({
       where: { id: m.id },
       data: {
-        holderData: (distilled ?? Prisma.JsonNull) as Prisma.InputJsonValue | typeof Prisma.JsonNull,
-        holderSyncedAt: new Date(),
+        ...(distilled ? {
+          holderData: distilled as unknown as Prisma.InputJsonValue,
+          holderDataCapturedAt: new Date(distilled.capturedAt),
+        } : {}),
+        holderSyncedAt: attemptedAt,
+        holderSyncAttemptedAt: attemptedAt,
+        holderSyncStatus: status,
+        holderSyncError: null,
       },
     });
     // Bust the live-proxy cache so /markets/:id/holders reflects the fresh pull.
-    if (distilled) await redis.del(cacheKey.holders(m.id)).catch(() => {});
-    return distilled ? 'stored' : 'empty';
+    await redis.del(cacheKey.holders(m.id)).catch(() => {});
+    return distilled ? 'stored' : raw ? 'invalid' : 'empty';
   } catch (err) {
     logger.warn({ marketId: m.id, err: (err as Error).message }, 'holder sync failed for market');
+    await prisma.market.update({
+      where: { id: m.id },
+      data: {
+        holderSyncAttemptedAt: attemptedAt,
+        holderSyncStatus: 'ERROR',
+        holderSyncError: (err as Error).message.slice(0, 500),
+      },
+    }).catch((updateErr) => logger.warn({ marketId: m.id, err: (updateErr as Error).message }, 'failed to persist holder sync error'));
     return 'error';
   }
 }
@@ -107,6 +155,7 @@ export interface HolderSyncStats {
   scanned: number;
   stored: number;
   empty: number;
+  invalid: number;
   errors: number;
 }
 
@@ -115,7 +164,7 @@ export interface HolderSyncStats {
  * cycle; no-ops when disabled. Concurrency is bounded by `HOLDERS_SYNC_CONCURRENCY`.
  */
 export async function syncHoldersBatch(): Promise<HolderSyncStats> {
-  const stats: HolderSyncStats = { scanned: 0, stored: 0, empty: 0, errors: 0 };
+  const stats: HolderSyncStats = { scanned: 0, stored: 0, empty: 0, invalid: 0, errors: 0 };
   if (!config.holders.syncEnabled) return stats;
 
   const stale = await findStaleMarkets(config.holders.syncBatch);
@@ -129,6 +178,7 @@ export async function syncHoldersBatch(): Promise<HolderSyncStats> {
     for (const r of results) {
       if (r === 'stored') stats.stored++;
       else if (r === 'empty') stats.empty++;
+      else if (r === 'invalid') stats.invalid++;
       else stats.errors++;
     }
   }

@@ -1,0 +1,10 @@
+data/
+*.parquet
+*.csv
+.ipynb_checkpoints/
+__pycache__/
+.venv/
+
+# The repo root .gitignore has a blanket `*.md` rule; re-include our README so the
+# isolation contract is actually committed.
+!README.md

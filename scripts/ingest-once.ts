@@ -4,12 +4,10 @@ import { closeRedis } from '../src/lib/redis.js';
 import { runIngestionCycle } from '../src/ingestion/ingestion.service.js';
 import { runAllAnalytics, publishRegimeIfChanged } from '../src/analytics/analytics.service.js';
 import { runNarratives } from '../src/analytics/narrative.engine.js';
-import { generateSignals } from '../src/signals/signal.generator.js';
-import { evaluateSignalOutcomes } from '../src/signals/signal.performance.js';
 
 /**
  * One-shot pipeline runner — handy for local dev / CI without standing up the
- * BullMQ worker. Runs N ingestion cycles, then a full analytics + signal pass.
+ * BullMQ worker. Runs N ingestion cycles, then descriptive analytics.
  */
 const CYCLES = Number(process.argv[2] ?? 5);
 
@@ -18,12 +16,10 @@ async function main(): Promise<void> {
     const stats = await runIngestionCycle();
     logger.info({ cycle: i + 1, ...stats }, 'ingest cycle');
   }
-  const bundles = await runAllAnalytics();
+  const assets = await runAllAnalytics();
   const narratives = await runNarratives();
-  const signals = await generateSignals(bundles, narratives);
-  const outcomes = await evaluateSignalOutcomes();
   await publishRegimeIfChanged();
-  logger.info({ assets: bundles.length, narratives: narratives.length, signals, outcomes }, 'pipeline done');
+  logger.info({ assets, narratives: narratives.length }, 'pipeline done');
 }
 
 main()

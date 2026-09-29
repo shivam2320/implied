@@ -8,8 +8,10 @@ export function getKey(): string {
   return localStorage.getItem('imp_key') || ENV_API_KEY;
 }
 
-export async function api<T = any>(path: string): Promise<T> {
-  const r = await fetch('/v1' + path, { headers: { 'x-api-key': getKey() } });
+export interface ApiOptions { signal?: AbortSignal }
+
+export async function api<T = any>(path: string, options: ApiOptions = {}): Promise<T> {
+  const r = await fetch('/v1' + path, { headers: { 'x-api-key': getKey() }, signal: options.signal });
   if (!r.ok) {
     const e: any = new Error('HTTP ' + r.status);
     e.status = r.status;
@@ -21,9 +23,9 @@ export async function api<T = any>(path: string): Promise<T> {
 
 // Fetch that never throws — returns null on error, so one dead panel can't blank
 // the whole board. Errors are surfaced per-panel by the caller.
-export async function tryApi<T = any>(path: string): Promise<T | null> {
+export async function tryApi<T = any>(path: string, options: ApiOptions = {}): Promise<T | null> {
   try {
-    return await api<T>(path);
+    return await api<T>(path, options);
   } catch {
     return null;
   }

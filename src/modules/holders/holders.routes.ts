@@ -5,9 +5,8 @@ import * as service from './holders.service.js';
 /**
  * Holders route — real per-outcome wallet composition for a market.
  *
- * Standalone feature (independent of the depth-proxy smart-money engine): it
- * returns raw whale/dolphin/shrimp AUM per outcome and lets the client compute
- * the lean and share %. Mounted under the `markets` resource.
+ * Persisted feature (independent of the depth-proxy smart-money engine): the
+ * ingestion worker refreshes source data; API reads never block on upstream I/O.
  */
 export async function holdersRoutes(app: FastifyInstance): Promise<void> {
   app.get(
@@ -15,12 +14,14 @@ export async function holdersRoutes(app: FastifyInstance): Promise<void> {
     {
       schema: {
         tags: ['holders'],
-        summary: 'Per-outcome holder composition (AUM, whales/dolphins, top holders)',
+        summary: 'Latest persisted per-outcome holder composition',
         description:
-          'Live holder data for a market by id, slug, or external id. Returns raw ' +
+          'Latest worker-synced holder data for a market by id, slug, or external id. Returns raw ' +
           'per-outcome AUM and wallet-class composition; the client derives lean ' +
           '(which side holds more capital) and per-outcome share %. For yes/no ' +
-          'crypto up-or-down markets, compare the two outcomes’ aum_usd to pick the side.',
+          'crypto up-or-down markets, compare the two outcomes’ aum_usd. Source capture time, sync time, ' +
+          'freshness status and last sync state are separate. Stale snapshots remain visible for audit but must not ' +
+          'power derived metrics. Unavailable coverage returns an empty outcome list with a reason code. This read never calls an external service.',
         params: z.object({ id: z.string().min(1) }),
       },
     },

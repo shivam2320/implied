@@ -36,7 +36,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
     return { enqueued: 'ingestion' };
   });
 
-  app.post('/system/recompute', { schema: { tags: ['system'], summary: 'Trigger an analytics + signals cycle' } }, async () => {
+  app.post('/system/recompute', { schema: { tags: ['system'], summary: 'Trigger a descriptive analytics cycle' } }, async () => {
     await enqueueAnalytics();
     return { enqueued: 'analytics' };
   });

@@ -76,19 +76,19 @@ enum ApiKeyTier {
 // ─── Core market entity ───────────────────────────────────────────────────────
 
 model Market {
-  id        String  @id @default(cuid())
+  id         String @id @default(cuid())
   // Stable identifier from the upstream source (Polymarket condition/market id)
   externalId String @unique
-  source     String  @default("polymarket")
+  source     String @default("polymarket")
 
-  title String
-  slug  String  @unique
-  question String?
+  title       String
+  slug        String  @unique
+  question    String?
   description String?
 
-  category MarketCategory @default(OTHER)
-  marketType MarketType   @default(UNKNOWN)
-  status     MarketStatus @default(OPEN)
+  category   MarketCategory @default(OTHER)
+  marketType MarketType     @default(UNKNOWN)
+  status     MarketStatus   @default(OPEN)
 
   // Primary asset this market references (BTC, ETH, SOL, ...). Null for pure macro/political.
   asset String?
@@ -104,6 +104,31 @@ model Market {
   // YES-outcome probability in [0,1] at last ingest (denormalized hot value).
   rawProbability Float?
 
+  // Live YES-token CLOB state. Unlike `rawProbability`, these fields describe
+  // executable quotes and measured depth, and are the only book inputs accepted
+  // by the canonical fitted-distribution pipeline.
+  clobTokenId      String?
+  bestBid          Float?
+  bestAsk          Float?
+  depthWithin1cUsd Float?
+  bookUpdatedAt    DateTime?
+  // Receipt time is distinct from the exchange timestamp above.
+  bookReceivedAt   DateTime?
+
+  // Contract measurement anchor. For UP_DOWN, analytics may only consume an
+  // official reference price from the resolution source named in the rules.
+  observationStartedAt DateTime?
+  referencePrice       Float?
+  referenceSource      String?
+  referenceWindowSeconds Int?
+  referenceObservedAt  DateTime?
+  // Path state for Binance 1m High/Low touch contracts. Null means unverified
+  // and is excluded from first-passage fits.
+  barrierState          String?
+  barrierCheckedThrough DateTime?
+  barrierExtremePrice   Float?
+  barrierHitAt          DateTime?
+
   volumeUsd    Float @default(0)
   liquidityUsd Float @default(0)
 
@@ -114,9 +139,16 @@ model Market {
   //     retailYesAumUsd, retailNoAumUsd, totalAumUsd, holders }
   holderData     Json?
   holderSyncedAt DateTime?
+  // Source capture time is distinct from our successful-fetch time. Freshness
+  // gates use the former so an upstream service cannot make an old snapshot
+  // appear fresh merely by returning it again.
+  holderDataCapturedAt DateTime?
+  holderSyncAttemptedAt DateTime?
+  holderSyncStatus      String?
+  holderSyncError       String?
 
-  expiresAt DateTime?
-  resolvedAt DateTime?
+  expiresAt       DateTime?
+  resolvedAt      DateTime?
   resolvedOutcome String?
 
   lastIngestedAt DateTime @default(now())
@@ -124,13 +156,33 @@ model Market {
   updatedAt      DateTime @updatedAt
 
   snapshots MarketSnapshot[]
-  signals   SignalMarket[]
+  quoteObservations ClobQuoteObservation[]
 
   @@index([asset, status])
   @@index([category, status])
   @@index([marketType])
   @@index([expiresAt])
   @@index([asset, marketType, status])
+  @@index([clobTokenId])
+  @@index([status, holderSyncAttemptedAt])
+  @@index([referenceSource, observationStartedAt])
+  @@index([barrierState, barrierCheckedThrough])
+}
+
+// Exact RTDS samples retained so a market discovered shortly after its interval
+// begins can still be anchored without substituting another venue or spot feed.
+model ReferencePriceTick {
+  id            String   @id @default(cuid())
+  source        String
+  asset         String
+  windowSeconds Int
+  price         Float
+  exactValue    String
+  observedAt    DateTime
+  receivedAt    DateTime @default(now())
+
+  @@unique([source, asset, windowSeconds, observedAt])
+  @@index([observedAt])
 }
 
 // ─── Time-series snapshots (the analytics substrate) ───────────────────────────
@@ -144,13 +196,41 @@ model MarketSnapshot {
   volumeUsd    Float
   liquidityUsd Float
   // best bid/ask on the YES token if available — used for spread/microstructure.
-  bestBid Float?
-  bestAsk Float?
+  bestBid      Float?
+  bestAsk      Float?
+  depthWithin1cUsd Float?
 
   capturedAt DateTime @default(now())
 
   @@index([marketId, capturedAt])
   @@index([capturedAt])
+}
+
+// Research-grade CLOB observations with exchange, receipt, and persistence clocks.
+// This table is shadow data only and does not power live metrics.
+model ClobQuoteObservation {
+  id       String @id @default(cuid())
+  marketId String
+  market   Market @relation(fields: [marketId], references: [id], onDelete: Cascade)
+
+  tokenId String
+  bestBid Float
+  bestAsk Float
+  midpoint Float
+  spread Float
+  bidDepthWithin1cUsd Float
+  askDepthWithin1cUsd Float
+  depthWithin1cUsd Float
+
+  observedAt DateTime
+  receivedAt DateTime
+  persistedAt DateTime @default(now())
+  observedAtSource String
+
+  @@unique([marketId, observedAt, observedAtSource])
+  @@index([marketId, observedAt])
+  @@index([observedAt])
+  @@index([receivedAt])
 }
 
 // ─── Per-asset rolled-up analytics (one current row per asset+horizon) ──────────
@@ -162,10 +242,10 @@ model AssetAnalytics {
   // Horizon bucket the metrics describe, e.g. "1d", "7d", "30d".
   horizon String
 
-  medianPrice      Float?  // central estimate (median of implied distribution)
-  ciLow            Float?
-  ciHigh           Float?
-  medianMovePct    Float?  // (median - spot) / spot, %
+  medianPrice   Float? // central estimate (median of implied distribution)
+  ciLow         Float?
+  ciHigh        Float?
+  medianMovePct Float? // (median - spot) / spot, %
 
   // ── Outcome Uncertainty (formerly structural volatility): distribution shape ──
   volatilityScore         Float? // 0..1 — outcome-uncertainty score (belief dispersion)
@@ -175,18 +255,18 @@ model AssetAnalytics {
   ucDirectionalIndecision Float? // 0..1 — closeness of up/down markets to 50/50
 
   // ── Volatility-Flow (Pillar 10, V3): repricing-intensity volatility ──
-  volFlowScore        Float?  // 0..100 — PRIMARY volatility metric
-  volFlowRegime       String? // VERY_LOW / LOW / NORMAL / HIGH / EXTREME
-  volProbVelocity     Float?  // weighted logit-velocity |Δlogit(p)|/hour
-  volProbAcceleration Float?  // change in probability velocity
-  volRepricingDensity Float?  // 0..1 normalized magnitude-weighted repricing breadth
-  volDisagreement     Float?  // 0..1 normalized cross-market disagreement
+  volFlowScore         Float? // 0..100 — PRIMARY volatility metric
+  volFlowRegime        String? // VERY_LOW / LOW / NORMAL / HIGH / EXTREME
+  volProbVelocity      Float? // weighted logit-velocity |Δlogit(p)|/hour
+  volProbAcceleration  Float? // change in probability velocity
+  volRepricingDensity  Float? // 0..1 normalized magnitude-weighted repricing breadth
+  volDisagreement      Float? // 0..1 normalized cross-market disagreement
   volDistributionDrift Float? // 0..1 normalized |ΔE[price]|/spot
-  volCapitalScore     Float?  // 0..1 recent participation behind the move
-  volSignal           String? // EXPANSION / COMPRESSION / STABLE
-  volMomentum1h       Float?
-  volMomentum4h       Float?
-  volMomentum24h      Float?
+  volCapitalScore      Float? // 0..1 recent participation behind the move
+  volSignal            String? // EXPANSION / COMPRESSION / STABLE
+  volMomentum1h        Float?
+  volMomentum4h        Float?
+  volMomentum24h       Float?
 
   sentimentScore Float? // -1..1
   sentimentLabel SentimentLabel @default(NEUTRAL)
@@ -211,23 +291,23 @@ model AssetAnalytics {
   breakoutProbability Float? // 0..1
 
   // ── Phase 2 trading-intelligence metrics ──
-  tailRiskScore      Float?  // 0..100 weighted downside-crash probability
-  convictionScore    Float?  // 0..100 single trader-facing conviction metric
-  convictionLabel    String? // EXTREME_BEARISH..STRONGLY_BULLISH
-  distShiftPct       Float?  // expected-price shift vs ~24h ago, %
-  distShiftVelocity  Float?  // shift % per day
-  distShiftSignal    String? // BULLISH_SHIFT / BEARISH_SHIFT / NEUTRAL
-  smartMoneySentiment Float? // 0..1, deep-market cohort
-  retailSentiment     Float? // 0..1, thin-market cohort
-  smartMoneyGap       Float? // smart − retail, [-1,1]
-  smartMoneyMomentum  Float? // Δ deep-cohort sentiment over ~24h
+  tailRiskScore          Float? // 0..100 weighted downside-crash probability
+  convictionScore        Float? // 0..100 single trader-facing conviction metric
+  convictionLabel        String? // EXTREME_BEARISH..STRONGLY_BULLISH
+  distShiftPct           Float? // expected-price shift vs ~24h ago, %
+  distShiftVelocity      Float? // shift % per day
+  distShiftSignal        String? // BULLISH_SHIFT / BEARISH_SHIFT / NEUTRAL
+  smartMoneySentiment    Float? // 0..1, deep-market cohort
+  retailSentiment        Float? // 0..1, thin-market cohort
+  smartMoneyGap          Float? // smart − retail, [-1,1]
+  smartMoneyMomentum     Float? // Δ deep-cohort sentiment over ~24h
   smartMoneyAccumulation Boolean @default(false) // deep money rising & leading retail
 
   // Full computed probability distribution / curve for the asset.
   //   { points: [{ price, probability, cumulative }], method }
   distribution Json?
 
-  marketCount Int @default(0)
+  marketCount Int      @default(0)
   computedAt  DateTime @default(now())
 
   @@unique([asset, horizon])
@@ -286,16 +366,18 @@ model SmartMoneySnapshot {
   @@index([asset, capturedAt])
 }
 
-// ─── Trading signals ────────────────────────────────────────────────────────
+// ─── Archived pre-dashboard recommendation tables ──────────────────────────
+// Kept mapped solely to avoid destructive deletion of historical rows. Ignored
+// models are absent from Prisma Client and cannot be used by runtime code.
 
 model Signal {
-  id   String     @id @default(cuid())
-  type SignalType
+  id     String       @id @default(cuid())
+  type   SignalType
   status SignalStatus @default(ACTIVE)
 
-  asset      String?
+  asset  String?
   // Multiple assets can be affected by macro/narrative signals.
-  assets     String[] @default([])
+  assets String[] @default([])
 
   confidence Float // 0..1
   strength   Float // 0..1 magnitude of the underlying move/mismatch
@@ -307,7 +389,7 @@ model Signal {
   // De-dupe / idempotency key so the generator does not spam identical signals.
   dedupeKey String @unique
 
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
   expiresAt DateTime?
 
   markets SignalMarket[]
@@ -315,6 +397,7 @@ model Signal {
   @@index([asset, status, createdAt])
   @@index([type, status])
   @@index([status, createdAt])
+  @@ignore
 }
 
 // Join table: a signal can reference the specific markets that triggered it.
@@ -322,30 +405,30 @@ model SignalMarket {
   signalId String
   marketId String
   signal   Signal @relation(fields: [signalId], references: [id], onDelete: Cascade)
-  market   Market @relation(fields: [marketId], references: [id], onDelete: Cascade)
 
   @@id([signalId, marketId])
   @@index([marketId])
+  @@ignore
 }
 
 // ─── Narratives (macro themes aggregated across many markets) ───────────────
 
 model Narrative {
-  id   String @id @default(cuid())
-  key  String @unique // stable slug e.g. "eth-etf", "fed-rate-cuts"
-  label String
+  id       String         @id @default(cuid())
+  key      String         @unique // stable slug e.g. "eth-etf", "fed-rate-cuts"
+  label    String
   category MarketCategory @default(MACRO)
 
   // Assets this narrative is bullish/bearish for.
   affectedAssets String[] @default([])
 
-  aggregateProbability Float  @default(0) // 0..1 volume-weighted
-  momentum             Float  @default(0) // change over window
-  velocity             Float  @default(0) // momentum normalized to % per 48h
-  acceleration         Float  @default(0) // change in velocity (2nd derivative)
-  conviction           Float  @default(0) // 0..1
-  capitalFlow          Float  @default(0) // signed 24h Δbelief × ln(volume)
-  marketCount          Int    @default(0)
+  aggregateProbability Float @default(0) // 0..1 volume-weighted
+  momentum             Float @default(0) // change over window
+  velocity             Float @default(0) // momentum normalized to % per 48h
+  acceleration         Float @default(0) // change in velocity (2nd derivative)
+  conviction           Float @default(0) // 0..1
+  capitalFlow          Float @default(0) // signed 24h Δbelief × ln(volume)
+  marketCount          Int   @default(0)
 
   // Trailing aggregate probability series for momentum/charts.
   history Json?
@@ -356,13 +439,13 @@ model Narrative {
   @@index([category])
 }
 
-// ─── External price reference (spot) used by the divergence engine ─────────────
+// ─── External spot reference used by fits, evaluation and co-movement ──────────
 
 model PriceTick {
-  id     String @id @default(cuid())
+  id     String   @id @default(cuid())
   asset  String
   price  Float
-  source String @default("reference")
+  source String   @default("reference")
   at     DateTime @default(now())
 
   @@index([asset, at])
@@ -387,8 +470,126 @@ model DistributionSnapshot {
   @@index([asset, horizon, capturedAt])
 }
 
-// Records every signal at fire time + the asset's forward return, so signal
-// quality (hit rate, average return) can be measured empirically over time.
+// Canonical distribution fitted directly from Polymarket price-threshold markets.
+// Unlike DistributionSnapshot (the classic expected-price curve), this retains the
+// exact mixture parameters, quantiles, fit diagnostics and model version needed to
+// reproduce every dashboard/API readout without rerunning the solver.
+model ImpliedDistributionSnapshot {
+  id         String    @id @default(cuid())
+  asset      String
+  bucket     String // daily | weekly | monthly | longer
+  observedAt DateTime  @default(now())
+  expiresAt  DateTime? // exact settlement series; nullable only for pre-migration history
+
+  spot     Float
+  tauYears Float
+  params   Json // { mu1, sigma1, mu2, sigma2, lambda }
+
+  median Float
+  p05    Float
+  p25    Float
+  p75    Float
+  p95    Float
+
+  sigmaMix        Float
+  sigmaRefSqrtTau Float
+  dispersionGap   Float // fitted log-width minus realized-vol reference width
+  drift           Float
+  skew5           Float
+
+  sentimentScore Float?
+  sentimentLabel String?
+  conviction     Float
+  fitRmse        Float
+  nMarkets       Int
+  coverage       Float
+  fitDiagnostics Json? // effective N, weight HHI, largest residual, optimizer-boundary flags
+  dislocations   Json?
+  modelVersion   String
+
+  @@unique([asset, expiresAt, observedAt])
+  @@index([asset, observedAt])
+  @@index([asset, bucket, observedAt])
+  @@index([asset, expiresAt, observedAt])
+}
+
+// Model-correctness capture. Every fit, per (asset, bucket), we log the fitted
+// distribution + its predicted quantile bands at fire time; once the horizon
+// elapses the realized price is filled in and PIT / interval coverage computed.
+// Aggregating these live reproduces the offline PIT + coverage backtest, so we can
+// tell whether the distribution is still matching reality (drift detection).
+model ModelFitEval {
+  id     String @id @default(cuid())
+  asset  String
+  bucket String // daily | weekly | monthly | longer
+  // Methodology identity is part of every evaluation. Calibration statistics from
+  // different constraint semantics must never be pooled.
+  modelVersion String @default("legacy")
+  seriesId     String?
+  leadHours    Float?
+
+  spot           Float
+  median         Float
+  // Fitted mixture θ (μ1,σ1,μ2,σ2,λ) — enough to recompute F/quantiles exactly.
+  params         Json
+  fitRmse        Float?
+  coverage       Float? // strike-balance guard at fire time
+  // Directional sentiment at fire time — scored for a hit-rate (bullish → up) later.
+  sentimentScore Float?
+  sentimentLabel String?
+  // Predicted bands at fire time (from the fitted CDF).
+  p05            Float
+  p25            Float
+  p75            Float
+  p95            Float
+  firedAt        DateTime @default(now())
+  expiresAt      DateTime // when the realized terminal price is known
+
+  // Filled by the scoring job once expiresAt has passed.
+  realized  Float? // terminal spot at expiry
+  realizedAt DateTime?
+  realizedLagSeconds Int?
+  pit       Float? // F_model(realized) — uniform ⇒ calibrated
+  in50      Boolean? // realized ∈ [p25,p75]
+  in90      Boolean? // realized ∈ [p05,p95]
+  evaluated Boolean  @default(false)
+
+  @@index([asset, modelVersion, bucket, firedAt])
+  @@index([asset, modelVersion, expiresAt])
+  @@index([evaluated, expiresAt])
+}
+
+// Support/resistance hold-rate capture. Each declared key level is logged with its
+// tier + certainty; once expiry passes we check whether price held the declared side
+// (support: finished ≥ price · resistance: finished ≤ price). Aggregating gives the
+// realized hold-rate per tier — do "strong" levels (declared ~0.90) actually hold 90%?
+model ModelLevelEval {
+  id        String   @id @default(cuid())
+  asset     String
+  bucket    String
+  modelVersion String @default("legacy")
+  seriesId String?
+  basis     String @default("terminal") // terminal | barrier
+  event     String? // finish_above | finish_below | not_dip_to | not_reach
+  side      String // SUPPORT | RESISTANCE
+  tier      String // decent | strong | very_strong
+  price     Float
+  certainty Float // declared probability the level holds
+  firedAt   DateTime @default(now())
+  expiresAt DateTime
+
+  realized  Float?
+  realizedAt DateTime?
+  realizedLagSeconds Int?
+  held      Boolean? // did price finish on the declared side?
+  evaluated Boolean  @default(false)
+
+  @@index([asset, modelVersion, basis, bucket, firedAt])
+  @@index([asset, modelVersion, expiresAt])
+  @@index([evaluated, expiresAt])
+}
+
+// Archived outcome rows from the removed recommendation system.
 model SignalOutcome {
   id         String     @id @default(cuid())
   signalId   String?
@@ -397,37 +598,38 @@ model SignalOutcome {
   confidence Float
   strength   Float
 
-  entrySpot  Float // spot price when the signal fired
-  firedAt    DateTime @default(now())
+  entrySpot Float // spot price when the signal fired
+  firedAt   DateTime @default(now())
   // Market regime state at fire time (for regime-conditioned performance).
-  regime     String?
+  regime    String?
 
-  spot1d     Float?
-  spot7d     Float?
+  spot1d      Float?
+  spot7d      Float?
   return1dPct Float?
   return7dPct Float?
   // Directionally correct? (bullish signal → up, bearish → down, etc.)
-  hit1d      Boolean?
-  hit7d      Boolean?
-  evaluated1d Boolean @default(false)
-  evaluated7d Boolean @default(false)
+  hit1d       Boolean?
+  hit7d       Boolean?
+  evaluated1d Boolean  @default(false)
+  evaluated7d Boolean  @default(false)
 
   @@index([type, asset])
   @@index([evaluated1d])
   @@index([evaluated7d])
   @@index([firedAt])
+  @@ignore
 }
 
 // ─── API keys / auth ──────────────────────────────────────────────────────────
 
 model ApiKey {
-  id        String     @id @default(cuid())
+  id              String     @id @default(cuid())
   // Store only a hash of the key; the plaintext is shown once at creation.
-  keyHash   String     @unique
-  label     String
-  tier      ApiKeyTier @default(FREE)
-  active    Boolean    @default(true)
-  rateLimitPerMin Int  @default(120)
+  keyHash         String     @unique
+  label           String
+  tier            ApiKeyTier @default(FREE)
+  active          Boolean    @default(true)
+  rateLimitPerMin Int        @default(120)
 
   lastUsedAt DateTime?
   createdAt  DateTime  @default(now())
