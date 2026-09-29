@@ -6,7 +6,7 @@ import { usd, num } from '@/lib/format';
 // Every marker and % is read off THIS fitted object (PDF + CDF client-side), so the
 // chart never contradicts its own support/resistance. No charting dependency.
 
-type Dist = { mu1: number; sigma1: number; mu2: number; sigma2: number; lambda: number; median: number; sigma_mix: number };
+type Dist = { mu1: number; sigma1: number; mu2: number; sigma2: number; lambda: number; median: number; sigma_mix: number; sigma_ref_sqrt_tau: number };
 type Bucket = { bucket: string; series_id?: string | null; expires_at?: string | null; ts?: string; n_markets?: number; input_provenance?: { source: string; observed_at: string; constraint_count: number; constraints: Array<{ quote_observed_at?: string | null }> }; fit_diagnostics?: { modelFamily?: string; effectiveMarkets: number; weightHhi: number; maxAbsResidual: number; boundaryFlags: string[]; constraintKinds?: Record<string, number> } | null; distribution: Dist & { model_family?: string; model_version?: string } | null; drift: number | null; skew5: number | null; label: string | null; conviction: number };
 type KeyLevel = { price: number; certainty: number; strength: string };
 
@@ -50,6 +50,7 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
       ...snapshot.distribution.params,
       median: snapshot.distribution.median,
       sigma_mix: snapshot.distribution.sigma_mix,
+      sigma_ref_sqrt_tau: snapshot.distribution.sigma_ref_sqrt_tau,
       model_family: snapshot.distribution.family,
       model_version: snapshot.model_version,
     },
@@ -122,8 +123,15 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
       if (seg.length < 2) return '';
       return `M${sx(seg[0].x).toFixed(1)},${base} ` + seg.map((p) => `L${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(' ') + ` L${sx(seg[seg.length - 1].x).toFixed(1)},${base} Z`;
     };
-    const crashX = spot * 0.95;
-    const crashP = mixCdf(crashX, dist);
+    // One fit-time reference-volatility unit below spot in log-return space.
+    // The backend currently sources this from trailing 30-day realized vol and
+    // uses its configured fallback only when price history is insufficient.
+    const referenceWidth = Number.isFinite(dist.sigma_ref_sqrt_tau) && dist.sigma_ref_sqrt_tau > 0
+      ? dist.sigma_ref_sqrt_tau
+      : null;
+    const downsideX = referenceWidth == null ? null : spot * Math.exp(-referenceWidth);
+    const downsideMovePct = downsideX == null ? null : (1 - downsideX / spot) * 100;
+    const downsideP = downsideX == null ? null : mixCdf(downsideX, dist);
     const pAbove = 1 - mixCdf(spot, dist);
 
     const raw = [
@@ -137,8 +145,8 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
     for (const m of markers) { row = m.px - lastPx < 96 ? (row + 1) % 3 : 0; m.row = row; lastPx = m.px; }
     const ticks = niceTicks(lo, hi).map((t) => ({ t, px: sx(t) })).filter((t) => t.px > PADL + 8 && t.px < W - PADR - 8);
 
-    return { lo, hi, sx, sy, base, line, markers, ticks, yMax, p05, p95, p25, p75, crashX, crashP, pAbove, secondary,
-      area90: areaIn(p05, p95), area50: areaIn(p25, p75), areaCrash: areaIn(lo, crashX) };
+    return { lo, hi, sx, sy, base, line, markers, ticks, yMax, p05, p95, p25, p75, downsideX, downsideMovePct, downsideP, pAbove, secondary,
+      area90: areaIn(p05, p95), area50: areaIn(p25, p75), areaDownside: downsideX == null ? '' : areaIn(lo, downsideX) };
   }, [dist, spot, lvl]);
 
   const onMove = (e: React.MouseEvent) => {
@@ -153,8 +161,8 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
   const dim = (out?.conviction ?? 1) < 0.4;
   const medPct = dist && spot ? (dist.median / spot - 1) * 100 : null;
 
-  const Cell = ({ k, v, c = 'var(--text)', last = false }: { k: string; v: string; c?: string; last?: boolean }) => (
-    <div style={{ padding: '7px 14px', borderRight: last ? 'none' : '1px solid var(--line)', flex: '1 1 0', minWidth: 96 }}>
+  const Cell = ({ k, v, c = 'var(--text)' }: { k: string; v: string; c?: string }) => (
+    <div className="distribution-kpi">
       <div style={{ fontSize: 9.5, letterSpacing: 0.7, textTransform: 'uppercase', color: 'var(--muted)' }}>{k}</div>
       <div className="mono" style={{ fontSize: 14, fontWeight: 700, color: c, fontVariantNumeric: 'tabular-nums', marginTop: 1 }}>{v}</div>
     </div>
@@ -178,13 +186,17 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
         <div className="empty" style={{ height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>No exact-settlement distribution has at least five usable constraints yet</div>
       ) : (
         <>
-          {/* CORRECTNESS 3 — drift labelled in σ; crash-P from the CDF. Item-7 strip. */}
-          <div style={{ display: 'flex', border: '1px solid var(--line)', borderBottom: 'none', borderRadius: '6px 6px 0 0', overflow: 'hidden' }}>
+          {/* Drift is labelled in σ; downside probability uses a horizon-scaled reference-volatility threshold. */}
+          <div className="distribution-kpis">
             <Cell k="Spot" v={usd(spot)} />
             <Cell k="Median" v={`${usd(dist.median)} ${medPct! >= 0 ? '+' : ''}${num(medPct, 2)}%`} c="var(--teal)" />
             <Cell k="P(> spot)" v={`${num(g.pAbove * 100, 1)}%`} c={g.pAbove >= 0.5 ? 'var(--green)' : 'var(--red)'} />
             <Cell k="Drift" v={`${(out?.drift ?? 0) >= 0 ? '+' : ''}${num(out?.drift, 2)}σ`} c={(out?.drift ?? 0) > 0 ? 'var(--green)' : (out?.drift ?? 0) < 0 ? 'var(--red)' : 'var(--muted)'} />
-            <Cell k="Crash-P (<-5%)" v={`${num(g.crashP * 100, 1)}%`} c={g.crashP > 0.1 ? 'var(--red)' : 'var(--muted)'} last />
+            <Cell
+              k={g.downsideMovePct == null ? '1σ downside P' : `1σ downside P (<-${num(g.downsideMovePct, 1)}%)`}
+              v={g.downsideP == null ? '—' : g.downsideP > 0 && g.downsideP < 0.001 ? '<0.1%' : `${num(g.downsideP * 100, 1)}%`}
+              c={(g.downsideP ?? 0) > 0.1 ? 'var(--red)' : 'var(--muted)'}
+            />
           </div>
 
           <svg ref={svgRef} viewBox={`0 0 ${W} ${HGT}`} width="100%" style={{ display: 'block', height: 320, border: '1px solid var(--line)', borderRadius: '0 0 6px 6px' }}
@@ -195,7 +207,7 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
             {/* CORRECTNESS 4 — nested range fills UNDER the curve (flat, no gradient/glow) */}
             <path d={g.area90} fill="var(--teal)" fillOpacity="0.08" />
             <path d={g.area50} fill="var(--teal)" fillOpacity="0.20" />
-            <path d={g.areaCrash} fill="var(--red)" fillOpacity="0.28" />
+            <path d={g.areaDownside} fill="var(--red)" fillOpacity="0.28" />
             {/* flat 2px stroke, no glow (item 5) */}
             <path d={g.line} fill="none" stroke="var(--teal)" strokeWidth="2" strokeLinejoin="round" />
 
@@ -243,7 +255,7 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
           <div className="sticker mono" style={{ marginTop: 6, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
             <span><span style={{ color: 'var(--teal)' }}>▉</span> 50% range {kUsd(g.p25)}–{kUsd(g.p75)}</span>
             <span style={{ opacity: 0.7 }}><span style={{ color: 'var(--teal)' }}>▂</span> 90% {kUsd(g.p05)}–{kUsd(g.p95)}</span>
-            <span><span style={{ color: 'var(--red)' }}>▉</span> crash tail &lt;{kUsd(g.crashX)}</span>
+            <span><span style={{ color: 'var(--red)' }}>▉</span> 1σ reference downside {g.downsideX == null ? 'unavailable' : <>&lt;{kUsd(g.downsideX)}</>}</span>
             <span style={{ marginLeft: 'auto' }}>skew {(out?.skew5 ?? 0) >= 0 ? '+' : ''}{num((out?.skew5 ?? 0) * 100, 1)}pp · hover for P(≥ price)</span>
           </div>
           {out?.fit_diagnostics ? <div className="fit-diagnostics">

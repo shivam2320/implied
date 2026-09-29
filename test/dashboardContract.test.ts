@@ -332,12 +332,14 @@ test('dashboard navigation has one owner per measurement domain and persistent f
 test('launch dashboard implements the remaining auditable product surfaces', () => {
   const dashboard = readFileSync(new URL('../dashboard/components/Dashboard.tsx', import.meta.url), 'utf8');
   const surface = readFileSync(new URL('../dashboard/components/ProbabilitySurface.tsx', import.meta.url), 'utf8');
+  const curve = readFileSync(new URL('../dashboard/components/DistributionCurve.tsx', import.meta.url), 'utf8');
   const ladder = readFileSync(new URL('../dashboard/components/PredictionMarketChain.tsx', import.meta.url), 'utf8');
   const repricing = readFileSync(new URL('../dashboard/components/RepricingWorkspace.tsx', import.meta.url), 'utf8');
   const panels = readFileSync(new URL('../dashboard/lib/panels.ts', import.meta.url), 'utf8');
   for (const invariant of ['Custom BTC threshold', 'Raw terminal quotes', "['1h', 1]", "['4h', 4]", "['24h', 24]", "market.structure?.basis === 'terminal'"]) assert.equal(surface.includes(invariant), true, invariant);
-  for (const invariant of ["'terminal'", "'barrier'", 'contract-drawer', 'selected_fit_input', 'Full rule text is unavailable']) assert.equal(ladder.includes(invariant), true, invariant);
-  for (const invariant of ['Strike / Settlement Heatmap', 'actual baseline timestamps', "'1h'", "'4h'", "'24h'", "'7d'"]) assert.equal(repricing.includes(invariant), true, invariant);
+  for (const invariant of ['sigma_ref_sqrt_tau', '1σ downside P', 'Math.exp(-referenceWidth)', "'<0.1%'"]) assert.equal(curve.includes(invariant), true, invariant);
+  for (const invariant of ["'terminal'", "'barrier'", 'contract-drawer', 'selected_fit_input', 'fittedTerminalBelow', 'Full rule text is unavailable']) assert.equal(ladder.includes(invariant), true, invariant);
+  for (const invariant of ['Strike / Settlement Heatmap', 'actual baseline timestamps', 'needs an earlier snapshot', "'1h'", "'4h'", "'24h'", "'7d'"]) assert.equal(repricing.includes(invariant), true, invariant);
   for (const invariant of ['renderCurrentAvailability', 'renderInputAudit', 'Methodology &amp; Limitations', 'selectedWindow={timeWindow}']) assert.equal(dashboard.includes(invariant), true, invariant);
   for (const invariant of ["label: 'Whale'", "label: 'Dolphin'", "label: 'Shrimp'", 'smart score', 'historical wallet quantities', 'Holder-derived measurements withheld', 'rejection_reasons']) assert.equal(panels.includes(invariant), true, invariant);
 });

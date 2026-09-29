@@ -504,7 +504,7 @@ export function renderHolders(h: any): string {
   const metric = (label: string, value: string, detail: string, color = '') => `<div class="card"><div class="k">${label}</div><div class="v ${color}">${value}</div><div class="s">${detail}</div></div>`;
   return `
     <div class="section-label">OUTCOME ALLOCATION</div>
-    <div><span class="pill ${pillCls}">${leanLabel}</span> <span class="sticker">${usd(top?.aum_usd)} vs ${usd(second?.aum_usd)} AUM</span> <span class="pill ${freshnessClass}">${freshnessLabel}</span></div>
+    <div class="holder-allocation-summary"><span class="pill ${pillCls}">${leanLabel}</span><span class="sticker">${usd(top?.aum_usd)} vs ${usd(second?.aum_usd)} AUM</span><span class="holder-freshness ${freshnessClass}">${freshnessLabel}</span></div>
     <div class="holder-market-question">${h.market?.question ? hz(h.market.question) : hz(h.market?.slug)}${h.coverage ? ` · ${h.coverage.included_markets}/${h.coverage.eligible_markets} fitted markets covered` : ''}</div>
     <div class="bar" style="height:16px;margin:10px 0">${bar}</div>
     <div class="legend">${legend}</div>
@@ -516,7 +516,7 @@ export function renderHolders(h: any): string {
     <div class="section-label" style="margin-top:18px">CONCENTRATION</div>
     <div class="cards holder-metrics">${metric('Top-one share', topOneShare == null ? '—' : num(topOneShare * 100, 1) + '%', 'share of covered AUM in largest listed position')}${metric('Top-five share', topFiveShare == null ? '—' : num(topFiveShare * 100, 1) + '%', 'listed positions; wallets are not deduplicated')}${metric('Listed-position HHI', listedHhi == null ? '—' : num(listedHhi, 3), 'concentration among displayed positions only')}</div>
     <div class="section-label" style="margin-top:18px">TOP HOLDERS</div>
-    ${rows ? `<table><tr><th>Holder</th><th>Side</th><th>Class</th><th>Smart</th><th>AUM</th><th>PnL</th></tr><tbody>${rows}</tbody></table>` : '<div class="empty">Wallet-level rows will appear after the next full holder snapshot refresh</div>'}
+    ${rows ? `<div class="table-scroll"><table><tr><th>Holder</th><th>Side</th><th>Class</th><th>Smart</th><th>AUM</th><th>PnL</th></tr><tbody>${rows}</tbody></table></div>` : '<div class="empty">Wallet-level rows will appear after the next full holder snapshot refresh</div>'}
     <div class="sticker" style="margin-top:6px">${outcomeHolderRows || '—'} wallet-side records across ${h.coverage?.included_markets ?? 1} market${(h.coverage?.included_markets ?? 1) === 1 ? '' : 's'} · captured ${h.captured_at ? new Date(h.captured_at).toLocaleString() : '—'}${h.synced_at ? ' · latest sync ' + new Date(h.synced_at).toLocaleString() : ''}${freshness.upstream_lag_seconds != null ? ' · bundle span ' + num(freshness.upstream_lag_seconds / 60, 1) + 'm' : ''}</div>
     <div class="sticker muted" style="margin-top:4px">Wallet-size classifications describe source cohorts; they do not establish information advantage.</div>`;
 }

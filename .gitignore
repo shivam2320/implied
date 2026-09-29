@@ -11,6 +11,7 @@ coverage/
 *.md
 !KAMAL.md
 !SHIP_NOTES.md
+!docs/DASHBOARD_GUIDE.md
 .claude
 
 # Kamal — never commit secrets

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { num, usd } from '@/lib/format';
 
 type Mode = 'terminal' | 'barrier' | 'ranges' | 'directional' | 'all';
-type Pair = { strike: number; terminalAbove?: any; terminalBelow?: any; touchUp?: any; touchDown?: any; rawTerminalAbove?: number; rawTerminalBelow?: number; fittedTerminalAbove?: number; snapshotInput?: any };
+type Pair = { strike: number; terminalAbove?: any; terminalBelow?: any; touchUp?: any; touchDown?: any; rawTerminalAbove?: number; rawTerminalBelow?: number; fittedTerminalAbove?: number; fittedTerminalBelow?: number; snapshotInput?: any };
 
 const exactExpiryLabel = (v: string) => new Date(v).toLocaleString(undefined, {
   month: 'short', day: 'numeric', year: '2-digit', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
@@ -91,7 +91,14 @@ export default function PredictionMarketChain({ markets, spot, expiresAt, proven
     const terminal = out.filter((p) => Number.isFinite(p.rawTerminalAbove));
     const fitted = monotonicFit(terminal.map((p) => p.rawTerminalAbove!), terminal.map((p) => Math.max(1, Math.log1p((p.terminalAbove || p.terminalBelow)?.liquidity_usd || 0))));
     const fittedByStrike = new Map(terminal.map((p, i) => [p.strike, fitted[i]]));
-    return out.map((p) => ({ ...p, fittedTerminalAbove: fittedAbove(p.strike, distribution) ?? fittedByStrike.get(p.strike) }));
+    return out.map((p) => {
+      const fittedTerminalAbove = fittedAbove(p.strike, distribution) ?? fittedByStrike.get(p.strike);
+      return {
+        ...p,
+        fittedTerminalAbove,
+        fittedTerminalBelow: fittedTerminalAbove == null ? undefined : 1 - fittedTerminalAbove,
+      };
+    });
   }, [scoped, mode, distribution]);
 
   const rows = [...scoped].sort((a, b) => quality(b) - quality(a));
@@ -114,7 +121,7 @@ export default function PredictionMarketChain({ markets, spot, expiresAt, proven
       {' '}<span className="provenance fitted">fit snapshot</span> {provenance?.fit_observed_at ? timeLabel(provenance.fit_observed_at) : 'provenance unavailable'} · {provenance?.fit_input_provenance?.constraint_count ?? 0} persisted constraints.
     </div>}
     {!selected ? <div className="empty">No {mode} contracts share the globally selected exact settlement</div> : <div className="chain-scroll">
-      {mode === 'terminal' || mode === 'barrier' ? <table className="chain-table"><thead><tr><th className="down">P(touch ≤ K)</th><th className="down">Terminal P(≤ K)</th><th>Threshold</th><th colSpan={2} className="green">Terminal P(&gt; K)</th><th className="green">P(touch ≥ K)</th><th colSpan={4}>Quote provenance &amp; quality</th></tr><tr><th>Raw barrier</th><th>Raw / complement</th><th>Price / spot</th><th>Canonical fit</th><th>Raw / complement</th><th>Raw barrier</th><th>Liquidity</th><th>Volume</th><th>Current quote</th><th>Fit snapshot input</th></tr></thead><tbody>{pairs.map((p) => {
+      {mode === 'terminal' || mode === 'barrier' ? <table className="chain-table"><thead><tr><th className="down">P(touch ≤ K)</th><th colSpan={2} className="down">Terminal P(≤ K)</th><th>Threshold</th><th colSpan={2} className="green">Terminal P(&gt; K)</th><th className="green">P(touch ≥ K)</th><th colSpan={4}>Quote provenance &amp; quality</th></tr><tr><th>Raw barrier</th><th>Raw / complement</th><th>Canonical fit</th><th>Price / spot</th><th>Canonical fit</th><th>Raw / complement</th><th>Raw barrier</th><th>Liquidity</th><th>Volume</th><th>Current quote</th><th>Fit snapshot input</th></tr></thead><tbody>{pairs.map((p) => {
         const source = best([p.terminalAbove, p.terminalBelow, p.touchUp, p.touchDown].filter(Boolean));
         const dist = spot ? (p.strike / spot - 1) * 100 : null;
         const thin = marketDepth(source) < 1_000;
@@ -122,6 +129,7 @@ export default function PredictionMarketChain({ markets, spot, expiresAt, proven
         return <tr key={p.strike} className={(thin ? 'chain-thin ' : '') + 'click'} onClick={() => setDetail(source)}>
           {optionalProb(marketProbability(p.touchDown), 'market', 'down')}
           {optionalProb(p.rawTerminalBelow, p.terminalBelow ? 'market' : 'derived', 'down')}
+          {optionalProb(p.fittedTerminalBelow, 'canonical fit', 'down')}
           <td className="strike"><b>{usd(p.strike)}</b><small className={dist != null && dist >= 0 ? 'green' : 'red'}>{dist == null ? '' : `${dist >= 0 ? '+' : ''}${num(dist, 1)}%`}</small></td>
           {optionalProb(p.fittedTerminalAbove, 'canonical fit', 'up')}
           {optionalProb(p.rawTerminalAbove, p.terminalAbove ? 'market' : 'derived', 'up')}
