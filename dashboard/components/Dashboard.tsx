@@ -264,7 +264,7 @@ export default function Dashboard() {
   const Panel = ({ title, tag, html, onClick, className }: { title: string; tag?: string; html: string; onClick?: any; className?: string }) => (
     <div className="panel">
       <h3>{title}{tag ? <span className="tag">{tag}</span> : null}</h3>
-      <div className={className} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
+      <div className={['panel-content', className].filter(Boolean).join(' ')} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
     </div>
   );
 
