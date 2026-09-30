@@ -374,6 +374,10 @@ export async function getCrossAssetMarketStates(
 
 function tailLadder(tauYears: number): number[] {
   const days = tauYears * 365.25;
+  // A 5–20% ladder is too coarse for contracts settling within the daily
+  // bucket. Keep 10% as the common tail-balance anchor, but add useful near-spot
+  // readings where most of a short-dated distribution's mass actually sits.
+  if (days <= 2) return [1, 2.5, 5, 10];
   if (days <= 7) return [5, 10, 15, 20];
   if (days <= 30) return [10, 20, 30, 40];
   if (days <= 90) return [15, 30, 45, 60];

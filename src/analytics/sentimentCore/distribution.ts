@@ -54,29 +54,27 @@ export function mixtureLowerTailMean(K: number, t: MixtureParams): number | null
 }
 
 /**
- * The model's predicted *native market quote* for a constraint — same convention
- * as `pDebiased`, so `residual = modelQuote − pDebiased`:
- *   ABOVE / UP_DOWN : 1 − F(K)            (terminal probability)
- *   TOUCH_UP        : mixture GBM upper first-passage probability
+ * The model's predicted native market quote. This intentionally matches Sozu's
+ * `@sozu/implied-core` convention exactly:
+ *   ABOVE / UP_DOWN : 1 − F(K)
  *   RANGE           : F(K2) − F(K1)
- *   DIP             : mixture GBM lower first-passage probability
+ *   DIP             : 2·F(K)
+ *   TOUCH_UP        : 2·(1 − F(K)) (Sozu calls this kind RALLY)
  *
- * Each mixture component is interpreted as a GBM path regime whose terminal
- * log-return has mean μᵢ−ln(spot) and standard deviation σᵢ. This gives the
- * closed-form, drift-aware first-passage probability instead of treating a touch
- * quote as twice a terminal tail.
+ * The barrier mapping is the reflection-principle approximation used by Sozu.
+ * It is exact only for a driftless, continuously monitored process.
  */
-export function modelQuote(c: MarketConstraint, t: MixtureParams, spot: number): number {
+export function modelQuote(c: MarketConstraint, t: MixtureParams, _spot?: number): number {
   switch (c.kind) {
     case 'ABOVE':
     case 'UP_DOWN':
-      return mixtureSurvival(c.strikes[0]!, t);
+      return 1 - mixtureCdf(c.strikes[0]!, t);
     case 'TOUCH_UP':
-      return mixtureTouchProbability(c.strikes[0]!, spot, t, 'up');
+      return 2 * (1 - mixtureCdf(c.strikes[0]!, t));
     case 'RANGE':
       return mixtureCdf(c.strikes[1]!, t) - mixtureCdf(c.strikes[0]!, t);
     case 'DIP':
-      return mixtureTouchProbability(c.strikes[0]!, spot, t, 'down');
+      return 2 * mixtureCdf(c.strikes[0]!, t);
   }
 }
 

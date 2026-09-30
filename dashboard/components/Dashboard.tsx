@@ -272,8 +272,8 @@ export default function Dashboard() {
     <>
       {navOpen ? <button className="nav-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} /> : null}
       <nav className={'sidebar' + (navOpen ? ' open' : '')} aria-label="Analytics navigation">
-        <div className="side-brand"><span className="brand-mark">I</span><span className="brand-word">IMPLIED<span>.</span></span></div>
-        <div className="side-product">Prediction-market measurements</div>
+        <div className="side-brand"><span className="brand-word">IMPLIED<span>.</span></span></div>
+        <div className="side-product">What prediction markets imply.</div>
         {NAV.map((g) => (
           <div className="nav-group" key={g.group}>
             <div className="side-group-label">{g.group}</div>

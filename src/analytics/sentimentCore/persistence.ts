@@ -1,8 +1,8 @@
 /**
  * Persistence (cross-cutting req #4). All state that must survive a process
  * restart — warm-start fit params, the pre-tanh change history, momentum EWMA
- * state, previous mids/spot for the next momentum bar, and the debias models
- * (bonding-yield curve, favorite-longshot map) — lives in one serializable blob.
+ * state, and previous mids/spot for the next momentum bar — lives in one
+ * serializable blob. Debiasing is now Sozu's immutable lookup table, not state.
  *
  * Two stores are provided: an in-memory one for tests, and a JSON-file one for
  * production. Both satisfy the same `StateStore` interface.
@@ -12,8 +12,6 @@ import { dirname } from 'node:path';
 import type { ExpiryBucket, MixtureParams } from './types.js';
 import type { MomentumState } from './momentum.js';
 import type { PreTanhPoint } from './score.js';
-import type { DebiasCalibrationReport, DebiasParams } from './debias.js';
-import { coldDebiasParams } from './debias.js';
 import { initMomentumState } from './momentum.js';
 import type { VolBucketState } from './volatility.js';
 
@@ -31,8 +29,6 @@ export interface AssetState {
 
 export interface SentimentCoreState {
   assets: Record<string, AssetState>;
-  debias: DebiasParams; // single log-odds expansion params (calibrated or cold-start)
-  debiasMeta?: DebiasCalibrationReport;
 }
 
 export function emptyAssetState(): AssetState {
@@ -40,7 +36,7 @@ export function emptyAssetState(): AssetState {
 }
 
 export function emptyState(): SentimentCoreState {
-  return { assets: {}, debias: coldDebiasParams() };
+  return { assets: {} };
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -80,17 +76,7 @@ export function normalizeSentimentCoreState(value: unknown): SentimentCoreState 
     };
   }
 
-  const cold = coldDebiasParams();
-  const rawDebias = record(raw.debias);
-  return {
-    assets,
-    debias: {
-      alpha: typeof rawDebias.alpha === 'number' ? rawDebias.alpha : cold.alpha,
-      beta0: typeof rawDebias.beta0 === 'number' ? rawDebias.beta0 : cold.beta0,
-      beta1: typeof rawDebias.beta1 === 'number' ? rawDebias.beta1 : cold.beta1,
-    },
-    ...(raw.debiasMeta ? { debiasMeta: raw.debiasMeta as unknown as DebiasCalibrationReport } : {}),
-  };
+  return { assets };
 }
 
 export function getAssetState(state: SentimentCoreState, asset: string): AssetState {

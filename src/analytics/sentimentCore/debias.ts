@@ -1,219 +1,223 @@
 /**
- * Module 3 — Debiasing (single log-odds expansion).
+ * Platform/category/tenor debiasing, kept numerically aligned with
+ * `@sozu/implied-core`.
  *
- * On Polymarket YES + NO ≈ $1, so a favorite trading below its true value and its
- * longshot complement trading above are the *same* distortion, seen from two
- * sides — not two independent effects. Capital-cost (tenor-dependent) and the
- * favorite-longshot bias (tenor-independent) are both this one shape. So we
- * correct them with a single monotone map that *expands* log-odds away from 0.5:
+ *   logit(p_debiased) = beta * logit(p_market)
  *
- *   logit(p_true) = α + β(τ)·logit(p_market),   β(τ) = β0 + β1·τ,   β > 1
- *
- * Favorites get lifted (0.97 → ~0.98), longshots get cut (0.03 → ~0.018), and the
- * effect widens with tenor. Calibration:
- *   • β1 (tenor-dependent = capital cost) — from near-certainty markets (mid>0.97):
- *     how much extra expansion each year of tenor needs to pull favorites to ~1.
- *   • α, β0 (tenor-independent = plain FLB) — from resolved-market history
- *     (short-tenor only, so capital cost doesn't contaminate): logit(realized
- *     frequency) regressed on logit(mid).
- * Cold start is a no-op at short tenor and a mild expansion at long tenor.
+ * Alpha is deliberately fixed at zero so complementary outcomes remain
+ * complementary after correction. Beta is selected from the same published and
+ * locally validated lookup table used by Sozu.
  */
 import type { SentimentCoreConfig } from './config.js';
 import { defaultSentimentCoreConfig } from './config.js';
 import { clamp, logit, sigmoid } from './numeric.js';
 import type { MarketConstraint } from './types.js';
 
-/** θ of the log-odds expansion. */
-export interface DebiasParams {
-  alpha: number;
-  beta0: number;
-  beta1: number;
+export type DebiasPlatform = 'polymarket' | 'kalshi';
+export type DebiasCategory = 'crypto' | 'politics';
+export type TenorBin =
+  | '0-1h'
+  | '1-3h'
+  | '3-6h'
+  | '6-12h'
+  | '12-24h'
+  | '24-48h'
+  | '2d-1w'
+  | '1w-1mo'
+  | '1mo+';
+export type BetaSource = 'own_fit' | 'paper';
+export type DebiasCaveat =
+  | 'timestamp-noise'
+  | 'election-artifact'
+  | 'simpson'
+  | 'invalid-input'
+  | 'unknown-category';
+
+interface BetaCell {
+  beta: number;
+  source: BetaSource;
+  validated: boolean;
+  caveat?: DebiasCaveat;
 }
 
-export function coldDebiasParams(cfg: SentimentCoreConfig = defaultSentimentCoreConfig): DebiasParams {
-  return { alpha: cfg.debias.coldAlpha, beta0: cfg.debias.coldBeta0, beta1: cfg.debias.coldBeta1 };
-}
+const HOURS_PER_WEEK = 24 * 7;
+const HOURS_PER_MONTH = 24 * 30;
+const TENOR_BIN_BOUNDS: ReadonlyArray<readonly [TenorBin, number]> = [
+  ['0-1h', 1],
+  ['1-3h', 3],
+  ['3-6h', 6],
+  ['6-12h', 12],
+  ['12-24h', 24],
+  ['24-48h', 48],
+  ['2d-1w', HOURS_PER_WEEK],
+  ['1w-1mo', HOURS_PER_MONTH],
+  ['1mo+', Number.POSITIVE_INFINITY],
+];
 
-/** Apply the expansion to one price. Monotone increasing in p; clamped. */
-export function debiasPrice(
-  p: number,
-  tauYears: number,
-  params: DebiasParams,
-  cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
-): number {
-  const eps = cfg.debias.logitEps;
-  const lp = logit(clamp(p, eps, 1 - eps));
-  const beta = params.beta0 + params.beta1 * Math.max(0, tauYears);
-  const lt = params.alpha + beta * lp;
-  return clamp(sigmoid(lt), cfg.debias.pCapLow, cfg.debias.pCapHigh);
-}
-
-/** Fill `pDebiased` on each constraint (returns new objects; pRaw untouched). */
-export function applyDebias(
-  constraints: MarketConstraint[],
-  params: DebiasParams,
-  cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
-): MarketConstraint[] {
-  return constraints.map((c) => ({ ...c, pDebiased: debiasPrice(c.pRaw, c.tauYears, params, cfg) }));
-}
-
-// ─── Calibration ─────────────────────────────────────────────────────────────────
-
-/** Near-certainty market sample (mid above the threshold), for the β1 fit. */
-export interface YieldSample {
-  tauYears: number;
-  mid: number;
-}
-
-/** Resolved-market sample: the mid ~24h before resolution and the 0/1 outcome. */
-export interface ResolvedSample {
-  p: number;
-  outcome: 0 | 1;
-  tauYears?: number; // original tenor; used to keep the FLB fit short-tenor only
-  observedAtMs?: number;
-  resolvedAtMs?: number;
-}
-
-export interface DebiasCalibrationReport {
-  params: DebiasParams;
-  mode: 'cold_start' | 'partially_learned' | 'learned';
-  flb: { source: 'cold_start' | 'learned'; samples: number; minimum: number };
-  tenor: { source: 'cold_start' | 'learned'; samples: number; minimum: number };
-}
-
-/**
- * Fit the tenor-independent part (α, β0) from resolved history: bin by log-odds,
- * take each bin's realized frequency, and regress logit(freq) on logit(mid). Only
- * short-tenor markets are used (capital cost is negligible there). Returns null on
- * insufficient data (→ cold start).
- */
-export function calibrateFlb(
-  samples: ResolvedSample[],
-  cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
-): { alpha: number; beta0: number } | null {
-  const eps = cfg.debias.logitEps;
-  const usable = samples.filter((s) => s.tauYears == null || s.tauYears <= cfg.debias.flbMaxTauYears);
-  if (usable.length < cfg.debias.flbMinResolved) return null;
-
-  // Decile bins by log-odds; each bin contributes (mean logit(mid), logit(freq)).
-  const sorted = [...usable].sort((a, b) => a.p - b.p);
-  const bins = 10;
-  const per = Math.floor(sorted.length / bins);
-  if (per < 5) return null;
-  const xs: number[] = [];
-  const ys: number[] = [];
-  const ws: number[] = [];
-  for (let b = 0; b < bins; b++) {
-    const slice = sorted.slice(b * per, b === bins - 1 ? sorted.length : (b + 1) * per);
-    if (slice.length === 0) continue;
-    const meanLp = slice.reduce((a, s) => a + logit(clamp(s.p, eps, 1 - eps)), 0) / slice.length;
-    const freq = clamp(slice.reduce((a, s) => a + s.outcome, 0) / slice.length, 0.02, 0.98);
-    xs.push(meanLp);
-    ys.push(logit(freq));
-    ws.push(slice.length);
+export function tenorBinFor(tauHours: number): TenorBin {
+  const hours = Math.max(0, tauHours);
+  for (const [bin, upperBound] of TENOR_BIN_BOUNDS) {
+    if (hours < upperBound) return bin;
   }
-  const fit = weightedLinReg(xs, ys, ws);
-  if (!fit) return null;
-  // β0 must expand (>0); keep it sane.
-  return { alpha: fit.intercept, beta0: clamp(fit.slope, 0.5, 3) };
+  return '1mo+';
 }
 
-/**
- * Fit the tenor-dependent part (β1) from near-certainty markets. Each favorite
- * "should" sit at the anchor prob; the shortfall it hasn't been lifted by α+β0 is
- * attributed to tenor. Least-squares through origin of that shortfall on (τ·logit):
- *   (logit(anchor) − α − β0·L) = β1·(τ·L),   L = logit(mid)
- */
-export function calibrateBeta1(
-  samples: YieldSample[],
-  ab: { alpha: number; beta0: number },
-  cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
-): number | null {
+const ownFit = (beta: number): BetaCell => ({ beta, source: 'own_fit', validated: true });
+const paper = (beta: number): BetaCell => ({ beta, source: 'paper', validated: false });
+const flagged = (beta: number, caveat: DebiasCaveat): BetaCell => ({
+  beta,
+  source: 'paper',
+  validated: false,
+  caveat,
+});
+const neutralized = (caveat: DebiasCaveat): BetaCell => ({
+  beta: 1,
+  source: 'paper',
+  validated: false,
+  caveat,
+});
+
+const BETA_TABLE: Record<DebiasPlatform, Record<DebiasCategory, Record<TenorBin, BetaCell>>> = {
+  polymarket: {
+    crypto: {
+      '0-1h': neutralized('timestamp-noise'),
+      '1-3h': neutralized('timestamp-noise'),
+      '3-6h': ownFit(0.97),
+      '6-12h': ownFit(0.99),
+      '12-24h': ownFit(1.11),
+      '24-48h': ownFit(1.09),
+      '2d-1w': ownFit(0.99),
+      '1w-1mo': ownFit(1.16),
+      '1mo+': paper(1.07),
+    },
+    politics: {
+      '0-1h': neutralized('timestamp-noise'),
+      '1-3h': neutralized('timestamp-noise'),
+      '3-6h': paper(1.51),
+      '6-12h': paper(1.22),
+      '12-24h': paper(1.39),
+      '24-48h': paper(1.2),
+      '2d-1w': flagged(2.08, 'election-artifact'),
+      '1w-1mo': paper(1.67),
+      '1mo+': paper(1.08),
+    },
+  },
+  kalshi: {
+    crypto: {
+      '0-1h': paper(0.99),
+      '1-3h': paper(1.01),
+      '3-6h': paper(1.07),
+      '6-12h': paper(1.01),
+      '12-24h': paper(1.01),
+      '24-48h': paper(1.21),
+      '2d-1w': paper(1.12),
+      '1w-1mo': paper(1.09),
+      '1mo+': paper(1.36),
+    },
+    politics: {
+      '0-1h': paper(1.34),
+      '1-3h': flagged(0.93, 'simpson'),
+      '3-6h': paper(1.32),
+      '6-12h': paper(1.55),
+      '12-24h': paper(1.48),
+      '24-48h': paper(1.52),
+      '2d-1w': paper(1.83),
+      '1w-1mo': paper(1.83),
+      '1mo+': paper(1.73),
+    },
+  },
+};
+
+const IDENTITY_CELL: BetaCell = { beta: 1, source: 'paper', validated: false };
+
+export interface DebiasRequest {
+  platform: DebiasPlatform;
+  category: DebiasCategory | (string & {});
+  pMarket: number;
+  tauHours: number;
+  cfg?: SentimentCoreConfig;
+}
+
+export interface DebiasResult {
+  pDebiased: number;
+  beta: number;
+  source: BetaSource;
+  validated: boolean;
+  caveat?: DebiasCaveat;
+  tenorBin: TenorBin | null;
+}
+
+const warnedKeys = new Set<string>();
+
+function warnOnce(key: string, message: string): void {
+  if (warnedKeys.has(key)) return;
+  warnedKeys.add(key);
+  console.warn(message);
+}
+
+export function resetDebiasWarnings(): void {
+  warnedKeys.clear();
+}
+
+function isKnownCategory(category: string): category is DebiasCategory {
+  return category === 'crypto' || category === 'politics';
+}
+
+function applyBeta(p: number, beta: number, cfg: SentimentCoreConfig): number {
+  // This exact short circuit is load-bearing: beta=1 is a bit-for-bit pass-through
+  // and must not silently clamp an otherwise valid venue quote.
+  if (beta === 1) return p;
   const eps = cfg.debias.logitEps;
-  const near = samples.filter((s) => s.mid > cfg.debias.nearCertaintyMid && s.tauYears > 0);
-  if (near.length < cfg.debias.minNearCert) return null;
-  const anchor = logit(cfg.debias.beta1AnchorProb);
-  let sxx = 0;
-  let sxy = 0;
-  for (const s of near) {
-    const L = logit(clamp(s.mid, eps, 1 - eps));
-    const X = s.tauYears * L;
-    const Y = anchor - ab.alpha - ab.beta0 * L;
-    sxx += X * X;
-    sxy += X * Y;
+  const rescaled = sigmoid(beta * logit(clamp(p, eps, 1 - eps)));
+  return clamp(rescaled, cfg.debias.pCapLow, cfg.debias.pCapHigh);
+}
+
+export function debias(params: DebiasRequest): DebiasResult {
+  const cfg = params.cfg ?? defaultSentimentCoreConfig;
+  const { platform, category, pMarket, tauHours } = params;
+
+  if (!Number.isFinite(pMarket) || !Number.isFinite(tauHours)) {
+    warnOnce(
+      `invalid-input:${platform}:${category}`,
+      `debias: non-finite input for ${platform}/${category}; returning the market price unchanged.`,
+    );
+    return { ...IDENTITY_CELL, pDebiased: pMarket, caveat: 'invalid-input', tenorBin: null };
   }
-  if (sxx <= 0) return null;
-  return clamp(sxy / sxx, 0, cfg.debias.maxBeta1);
-}
+  if (!isKnownCategory(category)) {
+    warnOnce(
+      `unknown-category:${platform}:${category}`,
+      `debias: no beta table for category "${category}" on ${platform}; returning the market price unchanged.`,
+    );
+    return { ...IDENTITY_CELL, pDebiased: pMarket, caveat: 'unknown-category', tenorBin: null };
+  }
 
-/**
- * Full calibration: α, β0 from resolved history (or cold start), then β1 from the
- * near-certainty universe (or cold start). Each part falls back independently.
- */
-export function calibrateDebias(
-  nearCertainty: YieldSample[],
-  resolved: ResolvedSample[],
-  cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
-): DebiasParams {
-  return calibrateDebiasWithReport(nearCertainty, resolved, cfg).params;
-}
-
-export function calibrateDebiasWithReport(
-  nearCertainty: YieldSample[],
-  resolved: ResolvedSample[],
-  cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
-): DebiasCalibrationReport {
-  const cold = coldDebiasParams(cfg);
-  const flb = calibrateFlb(resolved, cfg);
-  const alpha = flb?.alpha ?? cold.alpha;
-  const beta0 = flb?.beta0 ?? cold.beta0;
-  const tenor = calibrateBeta1(nearCertainty, { alpha, beta0 }, cfg);
-  const params = { alpha, beta0, beta1: tenor ?? cold.beta1 };
-  const flbLearned = flb != null;
-  const tenorLearned = tenor != null;
+  const tenorBin = tenorBinFor(tauHours);
+  const cell = BETA_TABLE[platform][category][tenorBin];
   return {
-    params,
-    mode: flbLearned && tenorLearned ? 'learned' : flbLearned || tenorLearned ? 'partially_learned' : 'cold_start',
-    flb: { source: flbLearned ? 'learned' : 'cold_start', samples: resolved.filter((s) => s.tauYears == null || s.tauYears <= cfg.debias.flbMaxTauYears).length, minimum: cfg.debias.flbMinResolved },
-    tenor: { source: tenorLearned ? 'learned' : 'cold_start', samples: nearCertainty.filter((s) => s.mid > cfg.debias.nearCertaintyMid && s.tauYears > 0).length, minimum: cfg.debias.minNearCert },
+    pDebiased: applyBeta(pMarket, cell.beta, cfg),
+    beta: cell.beta,
+    source: cell.source,
+    validated: cell.validated,
+    ...(cell.caveat === undefined ? {} : { caveat: cell.caveat }),
+    tenorBin,
   };
 }
 
-/** Expanding-window, strictly out-of-sample FLB check. */
-export function rollingFlbValidation(
-  samples: ResolvedSample[],
+/** Apply Sozu's table-driven model to a constraint set without changing pRaw. */
+export function applyDebias(
+  constraints: MarketConstraint[],
+  platform: DebiasPlatform = 'polymarket',
+  category: DebiasCategory | (string & {}) = 'crypto',
   cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
-): { n: number; raw_brier: number | null; calibrated_brier: number | null; improvement: number | null } {
-  const ordered = samples.filter((s) => s.resolvedAtMs != null).sort((a, b) => a.resolvedAtMs! - b.resolvedAtMs!);
-  let rawLoss = 0; let calibratedLoss = 0; let n = 0;
-  for (let i = cfg.debias.flbMinResolved; i < ordered.length; i++) {
-    const fit = calibrateFlb(ordered.slice(0, i), cfg);
-    if (!fit) continue;
-    const sample = ordered[i]!;
-    const calibrated = debiasPrice(sample.p, 0, { alpha: fit.alpha, beta0: fit.beta0, beta1: 0 }, cfg);
-    rawLoss += (sample.p - sample.outcome) ** 2;
-    calibratedLoss += (calibrated - sample.outcome) ** 2;
-    n += 1;
-  }
-  if (!n) return { n: 0, raw_brier: null, calibrated_brier: null, improvement: null };
-  const raw = rawLoss / n; const calibrated = calibratedLoss / n;
-  return { n, raw_brier: raw, calibrated_brier: calibrated, improvement: raw - calibrated };
-}
-
-/** Weighted OLS of y on x. Returns null for degenerate input. */
-function weightedLinReg(xs: number[], ys: number[], ws: number[]): { slope: number; intercept: number } | null {
-  const W = ws.reduce((a, b) => a + b, 0);
-  if (W <= 0 || xs.length < 2) return null;
-  const mx = xs.reduce((a, x, i) => a + ws[i]! * x, 0) / W;
-  const my = ys.reduce((a, y, i) => a + ws[i]! * y, 0) / W;
-  let sxx = 0;
-  let sxy = 0;
-  for (let i = 0; i < xs.length; i++) {
-    const dx = xs[i]! - mx;
-    sxx += ws[i]! * dx * dx;
-    sxy += ws[i]! * dx * (ys[i]! - my);
-  }
-  if (sxx <= 1e-12) return null;
-  const slope = sxy / sxx;
-  return { slope, intercept: my - slope * mx };
+): MarketConstraint[] {
+  return constraints.map((constraint) => ({
+    ...constraint,
+    pDebiased: debias({
+      platform,
+      category,
+      pMarket: constraint.pRaw,
+      tauHours: constraint.tauYears * 365.25 * 24,
+      cfg,
+    }).pDebiased,
+  }));
 }
