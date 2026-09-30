@@ -12,7 +12,7 @@ import { defaultSentimentCoreConfig, IMPLIED_MODEL_VERSION } from './config.js';
 import type { ExpiryBucket, MarketConstraint } from './types.js';
 import type { RawMarket, SpotReader, VolReader, RealizedVolReader } from './sources.js';
 import { buildConstraints } from './marketInputs.js';
-import { applyDebias, calibrateDebiasWithReport, coldDebiasParams, type YieldSample, type ResolvedSample } from './debias.js';
+import { applyDebias } from './debias.js';
 import { fitBucket, isFitUsable } from './distribution.js';
 import { marketDelta, marketExactSpotMove, marketExactSpotTimeMove, barAggregate, updateMomentum, momentumOutput, type MarketBarEntry } from './momentum.js';
 import { assembleBucketOutput, computeScore, pickHeadline, type SentimentCoreOutput } from './score.js';
@@ -73,7 +73,9 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
 
   // Module 1 → 3: constraints, debiased.
   const constraints = buildConstraints({ asset, spot, rawMarkets: input.rawMarkets, nowMs, cfg });
-  const debiased = applyDebias(constraints, input.state.debias ?? coldDebiasParams(cfg), cfg);
+  // This service consumes Polymarket crypto markets, so bind the same
+  // platform/category table used by Sozu's calibrated debias model.
+  const debiased = applyDebias(constraints, 'polymarket', 'crypto', cfg);
 
   const byBucket = new Map<ExpiryBucket, MarketConstraint[]>();
   for (const b of ALL_BUCKETS) byBucket.set(b, []);
@@ -295,21 +297,4 @@ function emptyOutputs(asset: string, nowMs: number): SentimentCoreOutput[] {
     distribution: null,
     ts: new Date(nowMs).toISOString(),
   }));
-}
-
-// ─── Debias-model refresh (daily / monthly offline job) ──────────────────────────
-
-/**
- * Recalibrate the single log-odds expansion from the near-certainty universe
- * (β1 / capital cost, daily) and resolved history (α, β0 / favorite-longshot,
- * monthly). Each part independently falls back to cold-start on thin data.
- */
-export function updateDebias(
-  state: SentimentCoreState,
-  nearCertainty: YieldSample[],
-  resolved: ResolvedSample[],
-  cfg: SentimentCoreConfig = defaultSentimentCoreConfig,
-): SentimentCoreState {
-  const report = calibrateDebiasWithReport(nearCertainty, resolved, cfg);
-  return { ...state, debias: report.params, debiasMeta: report };
 }

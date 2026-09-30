@@ -7,19 +7,13 @@
  *   • YES-token best bid/ask and depth within one cent come from the live CLOB.
  *   • UP_DOWN markets are accepted only with their contract's official,
  *     persisted reference/open price; unsupported resolution feeds are excluded.
- *   • Favorite-longshot calibration accepts only an immutable snapshot captured
- *     at or before the fixed 24h pre-resolution cutoff.
  *
  * All functions here are pure (no DB/Redis), so they're unit-testable; the service
  * layer supplies the rows/ticks.
  */
 import type { RawMarket } from './sources.js';
-import type { YieldSample, ResolvedSample } from './debias.js';
 
 const YEAR_MS = 365.25 * 24 * 3_600_000;
-function clamp01(x: number): number {
-  return Math.min(1, Math.max(0, x));
-}
 
 /** The subset of a persisted Market row this adapter reads. */
 export interface MarketRow {
@@ -45,11 +39,6 @@ export interface MarketRow {
   barrierHitAt?: Date | null;
   expiresAt: Date | null;
   lastIngestedAt: Date;
-  resolvedOutcome?: string | null;
-  createdAt?: Date;
-  calibrationProbability?: number | null;
-  calibrationCapturedAt?: Date | null;
-  calibrationTargetAt?: Date | null;
 }
 
 /**
@@ -114,36 +103,4 @@ export function realizedVolFromTicks(
   const spanYears = (pts[pts.length - 1]!.at.getTime() - pts[0]!.at.getTime()) / YEAR_MS;
   if (spanYears <= 0) return null;
   return Math.sqrt(sumSq / spanYears);
-}
-
-/** Near-certainty markets (mid > 0.97) → bonding-yield samples. */
-export function yieldSamplesFromRows(rows: MarketRow[], nowMs: number): YieldSample[] {
-  const out: YieldSample[] = [];
-  for (const r of rows) {
-    if (r.rawProbability == null || r.expiresAt == null) continue;
-    const tauYears = (r.expiresAt.getTime() - nowMs) / YEAR_MS;
-    if (tauYears <= 0) continue;
-    out.push({ tauYears, mid: clamp01(r.rawProbability) });
-  }
-  return out;
-}
-
-/**
- * Resolved markets → leakage-safe favorite-longshot samples. A market without a
- * snapshot at or before the fixed cutoff is excluded; the terminal quote is
- * never substituted.
- */
-export function resolvedSamplesFromRows(rows: MarketRow[]): ResolvedSample[] {
-  const out: ResolvedSample[] = [];
-  for (const r of rows) {
-    if (r.calibrationProbability == null || !r.resolvedOutcome || !r.calibrationCapturedAt || !r.calibrationTargetAt) continue;
-    if (r.calibrationCapturedAt.getTime() > r.calibrationTargetAt.getTime()) continue;
-    const o = r.resolvedOutcome.trim().toLowerCase();
-    const outcome: 0 | 1 | null = /^yes$|^1$|^true$/.test(o) ? 1 : /^no$|^0$|^false$/.test(o) ? 0 : null;
-    if (outcome == null) continue;
-    const terminalAt = r.expiresAt ?? r.calibrationTargetAt;
-    const tauYears = r.createdAt && terminalAt ? Math.max(0, terminalAt.getTime() - r.createdAt.getTime()) / YEAR_MS : undefined;
-    out.push({ p: clamp01(r.calibrationProbability), outcome, tauYears, observedAtMs: r.calibrationCapturedAt.getTime(), resolvedAtMs: terminalAt.getTime() });
-  }
-  return out;
 }

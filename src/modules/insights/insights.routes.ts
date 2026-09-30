@@ -227,7 +227,7 @@ export async function insightsRoutes(app: FastifyInstance): Promise<void> {
   assetRoute('/assets/:asset/model-health', 'Statistically gated PIT, coverage, centering and tail calibration from independent exact settlements', getModelHealth);
   // Live support/resistance hold-rate: did declared levels actually hold, per tier?
   assetRoute('/assets/:asset/level-health', 'Exact Poisson-binomial calibration gates for level hold rates vs declared probabilities', getLevelHoldRates);
-  app.get('/model/debias-health', { schema: { tags: ['insights'], summary: 'Leakage-safe favorite-longshot calibration and rolling out-of-sample health' } }, async () => ({ data: await getDebiasHealth() }));
+  app.get('/model/debias-health', { schema: { tags: ['insights'], summary: 'Active Sozu-compatible platform/category/tenor debias table' } }, async () => ({ data: await getDebiasHealth() }));
   app.get('/model/classification-audit', {
     schema: { tags: ['insights'], summary: 'Market classification, extraction and fit-eligibility audit', querystring: z.object({ asset: z.string().transform((s) => s.toUpperCase()).optional() }) },
   }, async (req) => {

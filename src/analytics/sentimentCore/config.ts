@@ -62,19 +62,9 @@ export interface SentimentCoreConfig {
     };
   };
   debias: {
-    // Single log-odds expansion: logit(p_true) = alpha + (beta0 + beta1·τ)·logit(p).
-    nearCertaintyMid: number; // mids above this define the near-certainty universe (β1 fit)
-    coldAlpha: number; // cold-start α (0 → no tenor-independent shift)
-    coldBeta0: number; // cold-start β0 (1.0 → identity at short tenor)
-    coldBeta1: number; // cold-start β1 (0.15 → mild expansion at long tenor)
-    pCapLow: number; // clamp p_true floor
-    pCapHigh: number; // clamp p_true ceiling
-    logitEps: number; // clamp p into [eps, 1−eps] before logit
-    flbMinResolved: number; // resolved markets needed to fit α, β0
-    flbMaxTauYears: number; // only short-tenor resolved markets feed the FLB fit
-    minNearCert: number; // near-certainty markets needed to fit β1
-    beta1AnchorProb: number; // the "true" prob a near-certainty favorite is pulled toward
-    maxBeta1: number; // cap on the fitted β1
+    pCapLow: number;
+    pCapHigh: number;
+    logitEps: number;
   };
   momentum: {
     residualMethod: 'linear_current_fit' | 'exact_previous_fit'; // beta challenger; linear remains the rollback/fallback
@@ -195,18 +185,9 @@ export const defaultSentimentCoreConfig: SentimentCoreConfig = {
     },
   },
   debias: {
-    nearCertaintyMid: 0.97,
-    coldAlpha: 0,
-    coldBeta0: 1.0,
-    coldBeta1: 0.15,
     pCapLow: 0.005,
     pCapHigh: 0.995,
     logitEps: 1e-4,
-    flbMinResolved: 500,
-    flbMaxTauYears: 10 / 365.25, // ~10 days
-    minNearCert: 20,
-    beta1AnchorProb: 0.995,
-    maxBeta1: 3,
   },
   momentum: {
     // Beta residual: freeze the previous accepted surface and reprice the full
@@ -300,4 +281,4 @@ export function resolveConfig(override?: DeepPartial<SentimentCoreConfig>): Sent
 export type DeepPartial<T> = { [P in keyof T]?: Partial<T[P]> };
 
 /** Bump whenever the fitted-distribution mathematics or output semantics change. */
-export const IMPLIED_MODEL_VERSION = 'adaptive-lognormal-first-passage-identified@8';
+export const IMPLIED_MODEL_VERSION = 'adaptive-lognormal-first-passage-identified@9';

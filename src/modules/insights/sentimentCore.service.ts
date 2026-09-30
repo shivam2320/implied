@@ -9,13 +9,12 @@
  * of — the existing sentiment engine, so it can be evaluated before any cutover.
  *
  * NOTE: it consumes live CLOB books, with realized-vol instead of an external
- * forward-vol surface and proxied favorite-longshot history — see `liveFeed.ts`.
+ * forward-vol surface. Debiasing uses Sozu's immutable lookup table.
  */
 import { prisma } from '../../lib/prisma.js';
-import { Prisma } from '@prisma/client';
 import { redis } from '../../lib/redis.js';
 import { logger } from '../../lib/logger.js';
-import { runAsset, updateDebias } from '../../analytics/sentimentCore/pipeline.js';
+import { runAsset } from '../../analytics/sentimentCore/pipeline.js';
 import {
   emptyState,
   normalizeSentimentCoreState,
@@ -28,11 +27,9 @@ import type { LevelsOutput } from '../../analytics/sentimentCore/levels.js';
 import {
   marketRowsToRaw,
   realizedVolFromTicks,
-  yieldSamplesFromRows,
-  resolvedSamplesFromRows,
   type MarketRow,
 } from '../../analytics/sentimentCore/liveFeed.js';
-import { calibrateDebiasWithReport, rollingFlbValidation } from '../../analytics/sentimentCore/debias.js';
+import { debias } from '../../analytics/sentimentCore/debias.js';
 import { captureModelFits, captureLevelEvals } from './modelHealth.service.js';
 import { persistImpliedDistributions } from './impliedDistribution.service.js';
 import { publishEvent } from '../../realtime/eventBus.js';
@@ -42,7 +39,6 @@ import { IMPLIED_MODEL_VERSION } from '../../analytics/sentimentCore/config.js';
 const STATE_KEY = 'sentcore:state';
 const OUT_TTL_SEC = 600;
 const REALIZED_VOL_DAYS = 30;
-const RESOLVED_HISTORY_LIMIT = 5000;
 
 const MARKET_SELECT = {
   id: true,
@@ -67,8 +63,6 @@ const MARKET_SELECT = {
   barrierHitAt: true,
   expiresAt: true,
   lastIngestedAt: true,
-  resolvedOutcome: true,
-  createdAt: true,
 } as const;
 
 const outKey = (asset: string) => `sentcore:out:${asset}`;
@@ -85,33 +79,6 @@ export interface SentimentCoreSnapshot {
   spot_provenance?: { source: string; observed_at: string; price: number } | null;
   ts: string;
   source: 'live-clob-realized-vol';
-  debias_calibration?: SentimentCoreState['debiasMeta'];
-}
-
-async function loadResolvedCalibrationRows(limit = RESOLVED_HISTORY_LIMIT): Promise<MarketRow[]> {
-  return prisma.$queryRaw<MarketRow[]>(Prisma.sql`
-    SELECT m."id", m."title", m."description", m."marketType", m."rawProbability",
-      m."volumeUsd", m."liquidityUsd", m."bestBid", m."bestAsk", m."depthWithin1cUsd",
-      m."bookUpdatedAt", m."observationStartedAt", m."referencePrice", m."referenceSource",
-      m."referenceWindowSeconds", m."referenceObservedAt", m."barrierState", m."barrierCheckedThrough",
-      m."barrierExtremePrice", m."barrierHitAt", m."expiresAt", m."lastIngestedAt",
-      m."resolvedOutcome", m."createdAt", s."probability" AS "calibrationProbability",
-      s."capturedAt" AS "calibrationCapturedAt",
-      COALESCE(m."resolvedAt", m."expiresAt") - INTERVAL '24 hours' AS "calibrationTargetAt"
-    FROM "Market" m
-    JOIN LATERAL (
-      SELECT ms."probability", ms."capturedAt"
-      FROM "MarketSnapshot" ms
-      WHERE ms."marketId" = m."id"
-        AND ms."capturedAt" <= COALESCE(m."resolvedAt", m."expiresAt") - INTERVAL '24 hours'
-      ORDER BY ms."capturedAt" DESC
-      LIMIT 1
-    ) s ON TRUE
-    WHERE m."resolvedOutcome" IS NOT NULL
-      AND COALESCE(m."resolvedAt", m."expiresAt") IS NOT NULL
-    ORDER BY COALESCE(m."resolvedAt", m."expiresAt") DESC
-    LIMIT ${limit}
-  `);
 }
 
 async function loadState(): Promise<SentimentCoreState> {
@@ -144,8 +111,8 @@ function buildReaders(
 }
 
 /**
- * Run one full cycle: refresh debias models, then advance every tracked asset's
- * fit + momentum and cache outputs. Never throws into the caller — logs and
+ * Run one full cycle: advance every tracked asset's fit + momentum and cache
+ * outputs. Never throws into the caller — logs and
  * continues per asset so one bad asset can't stall the worker.
  */
 export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
@@ -158,11 +125,10 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
   const assets = assetsRows.map((r) => r.asset!).filter(Boolean);
   if (assets.length === 0) return { assets: 0 };
 
-  // Open markets (for fits + yield curve) and resolved markets (for the FLB map).
-  const [openRows, resolvedRows] = await Promise.all([
-    prisma.market.findMany({ where: { asset: { in: assets }, status: 'OPEN' }, select: { ...MARKET_SELECT, asset: true } }),
-    loadResolvedCalibrationRows(),
-  ]);
+  const openRows = await prisma.market.findMany({
+    where: { asset: { in: assets }, status: 'OPEN' },
+    select: { ...MARKET_SELECT, asset: true },
+  });
 
   // Spot + trailing ticks per asset.
   const since = new Date(nowMs - REALIZED_VOL_DAYS * 86_400_000);
@@ -192,13 +158,6 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
   }
 
   let state = await loadState();
-  // One calibration for the single log-odds debias: β1 from near-certainty open
-  // markets, α/β0 from resolved history.
-  state = updateDebias(
-    state,
-    yieldSamplesFromRows(openRows as MarketRow[], nowMs),
-    resolvedSamplesFromRows(resolvedRows as MarketRow[]),
-  );
 
   const { spotReader, volReader, realizedVolReader } = buildReaders(spotByAsset, ticksByAsset);
 
@@ -226,7 +185,6 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
         } : null,
         ts: new Date(nowMs).toISOString(),
         source: 'live-clob-realized-vol',
-        debias_calibration: state.debiasMeta,
       };
       // The fitted distribution is the canonical durable measurement. Cache and
       // downstream interpretation are allowed only after this write succeeds.
@@ -255,18 +213,11 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
 }
 
 export async function getDebiasHealth(): Promise<unknown> {
-  const nowMs = Date.now();
-  const [resolvedRows, openRows] = await Promise.all([
-    loadResolvedCalibrationRows(),
-    prisma.market.findMany({ where: { status: 'OPEN' }, select: MARKET_SELECT }),
-  ]);
-  const resolved = resolvedSamplesFromRows(resolvedRows);
-  const near = yieldSamplesFromRows(openRows as MarketRow[], nowMs);
-  const report = calibrateDebiasWithReport(near, resolved);
+  const probes = [0.5, 2, 4, 9, 18, 36, 96, 336, 2160];
   return {
-    ...report,
-    methodology: 'fixed snapshot at-or-before 24h pre-resolution; expanding-window validation; no terminal quote substitution',
-    out_of_sample: rollingFlbValidation(resolved),
+    model: 'calibrated:polymarket:crypto',
+    methodology: 'Sozu beta-only log-odds lookup; alpha fixed at zero; tenor bins are half-open',
+    cells: probes.map((tauHours) => ({ tauHours, ...debias({ platform: 'polymarket', category: 'crypto', pMarket: 0.75, tauHours }) })),
     recommendation: null,
   };
 }
