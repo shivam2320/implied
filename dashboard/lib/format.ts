@@ -16,6 +16,14 @@ export function usd(x: any): string {
 export const pct = (x: any, d = 2): string => (x == null ? '—' : (x >= 0 ? '+' : '') + num(x, d) + '%');
 export const cls = (x: any): string => (x == null ? 'muted' : x > 0 ? 'green' : x < 0 ? 'red' : 'muted');
 
+// HTML-string panels are rendered with dangerouslySetInnerHTML. Keep all
+// venue/user supplied copy inert before interpolating it into those panels.
+export function escapeHtml(value: any): string {
+  return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]!);
+}
+
 export function sigClass(s: any): 'up' | 'down' | 'flat' {
   if (!s) return 'flat';
   s = String(s).toLowerCase();

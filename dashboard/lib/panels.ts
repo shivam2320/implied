@@ -1,6 +1,10 @@
 // Pure HTML-string renderers for each panel, ported from the static dashboard.
 // They take already-fetched data and return markup injected via dangerouslySetInnerHTML.
-import { num, usd, pct, cls, hz } from './format';
+import { num, usd, pct, cls, hz as humanize, escapeHtml } from './format';
+
+// `hz` is used only inside HTML-string renderers in this module, so escaping
+// its output here protects every humanized API value by default.
+const hz = (value: any) => escapeHtml(humanize(value));
 
 const EMPTY = '<div class="empty">No data yet</div>';
 
@@ -12,7 +16,7 @@ export function renderSnapshotChips(s: any): string {
       `<span class="chip"><span class="provenance derived">derived</span>P(finish &gt; spot): <b class="mono">${num(p, 1)}%</b></span>` +
       `<span class="chip">Crowd median: <b class="mono ${cls(move)}">${usd(s.crowd_implied_median)} · ${move == null ? '—' : (move >= 0 ? '+' : '') + num(move, 2) + '%'}</b></span>` +
       `<span class="chip"><span class="provenance observed">observed</span>Spot: <b class="mono">${usd(s.spot)}</b></span>` +
-      `<span class="chip muted"><span class="provenance fitted">fitted</span>${s.bucket} · ${s.quality?.market_count ?? 0} markets · ${s.model_version}</span>`
+      `<span class="chip muted"><span class="provenance fitted">fitted</span>${escapeHtml(s.bucket)} · ${s.quality?.market_count ?? 0} markets · ${escapeHtml(s.model_version)}</span>`
     );
   }
   return '<span class="chip muted">canonical exact-settlement distribution unavailable</span>';
@@ -26,7 +30,7 @@ export function renderSnapshotStats(s: any): string {
     const pColor = p > 52 ? 'green' : p < 48 ? 'red' : 'gold';
     return (
       stat('Crowd-implied median', usd(s.crowd_implied_median), `${move == null ? '—' : (move >= 0 ? '+' : '') + num(move, 2) + '%'} vs spot`, cls(move)) +
-      stat('P(finish > spot)', num(p, 1) + '%', `${s.bucket} terminal distribution`, pColor) +
+      stat('P(finish > spot)', num(p, 1) + '%', `${escapeHtml(s.bucket)} terminal distribution`, pColor) +
       stat('50% expected range', `${usd(s.expected_range_50?.low)}–${usd(s.expected_range_50?.high)}`, 'P25–P75') +
       stat('90% expected range', `${usd(s.expected_range_90?.low)}–${usd(s.expected_range_90?.high)}`, 'P05–P95') +
       stat('Implied dispersion', s.annualized_dispersion == null ? '—' : num(s.annualized_dispersion * 100, 1) + '%', 'annualized crowd width', 'purple') +
@@ -164,7 +168,7 @@ export function renderCurrentAvailability(bundle: any): string {
   const availability = bundle?.availability;
   if (!availability) return '<div class="empty">Current availability has not been reported</div>';
   const componentRows = Object.entries(availability.components || {}).map(([name, value]: [string, any]) => `<tr><td style="text-align:left">${hz(name)}</td><td><span class="gate-badge ${value?.status === 'available' ? 'pass' : value?.status === 'stale' ? 'warning' : 'insufficient_sample'}">${hz(value?.status || 'unavailable')}</span></td><td style="text-align:left;white-space:normal">${value?.reason_code ? hz(value.reason_code) : value?.observed_at ? `observed ${new Date(value.observed_at).toLocaleString()}` : 'ready'}</td></tr>`).join('');
-  return `<div class="cards compact-cards"><div class="card"><div class="k">Canonical measurement</div><div class="v ${availability.status === 'available' ? 'green' : 'gold'}">${hz(availability.status)}</div><div class="s">${availability.message || 'Selected exact-settlement bundle'}</div></div></div>${componentRows ? `<table><tr><th>Component</th><th>Status</th><th>Evidence / reason</th></tr><tbody>${componentRows}</tbody></table>` : ''}`;
+  return `<div class="cards compact-cards"><div class="card"><div class="k">Canonical measurement</div><div class="v ${availability.status === 'available' ? 'green' : 'gold'}">${hz(availability.status)}</div><div class="s">${escapeHtml(availability.message || 'Selected exact-settlement bundle')}</div></div></div>${componentRows ? `<table><tr><th>Component</th><th>Status</th><th>Evidence / reason</th></tr><tbody>${componentRows}</tbody></table>` : ''}`;
 }
 
 export function renderInputAudit(bundle: any): string {
@@ -187,25 +191,30 @@ export function renderInputAudit(bundle: any): string {
 
 export function renderDebiasHealth(v: any): string {
   if (!v) return EMPTY;
-  const o = v.out_of_sample || {};
-  return `<div class="cards">
-    <div class="card"><div class="k">Mode</div><div class="v">${hz(v.mode)}</div><div class="s">FLB ${v.flb?.source} · tenor ${v.tenor?.source}</div></div>
-    <div class="card"><div class="k">Leakage-safe samples</div><div class="v">${v.flb?.samples ?? 0}</div><div class="s">minimum ${v.flb?.minimum ?? '—'}</div></div>
-    <div class="card"><div class="k">OOS observations</div><div class="v">${o.n ?? 0}</div><div class="s">expanding window</div></div>
-    <div class="card"><div class="k">OOS Brier improvement</div><div class="v ${cls(o.improvement)}">${o.improvement == null ? '—' : num(o.improvement, 5)}</div><div class="s">raw minus calibrated; positive is lower loss</div></div>
-  </div><div class="chain-footnote">${v.methodology || ''}</div>`;
+  const cells = Array.isArray(v.cells) ? v.cells : [];
+  const validated = cells.filter((cell: any) => cell.validated).length;
+  const rows = cells.map((cell: any) => `<tr>
+    <td>${hz(cell.tenorBin)}</td><td class="mono">${num(cell.beta, 2)}</td>
+    <td>${hz(cell.source)}</td><td>${cell.validated ? '<span class="gate-badge pass">validated</span>' : '<span class="gate-badge warning">external / neutral</span>'}</td>
+    <td style="text-align:left">${cell.caveat ? hz(cell.caveat) : '—'}</td>
+  </tr>`).join('');
+  return `<div class="cards compact-cards">
+    <div class="card"><div class="k">Active model</div><div class="v">${hz(v.model)}</div><div class="s">Polymarket · crypto</div></div>
+    <div class="card"><div class="k">Transform</div><div class="v mono">β × logit(p)</div><div class="s">intercept fixed at zero</div></div>
+    <div class="card"><div class="k">Locally validated bins</div><div class="v ${validated ? 'green' : 'gold'}">${validated}/${cells.length || '—'}</div><div class="s">unvalidated bins remain explicitly labeled</div></div>
+  </div>${rows ? `<div class="table-scroll" style="margin-top:10px"><table><tr><th>Tenor</th><th>β</th><th>Source</th><th>Status</th><th>Caveat</th></tr><tbody>${rows}</tbody></table></div>` : ''}<div class="chain-footnote">${escapeHtml(v.methodology || '')}</div>`;
 }
 
 export function renderClassificationAudit(v: any): string {
   if (!v) return EMPTY;
   const rejected = (v.markets || []).filter((market: any) => !market.fit_candidate);
-  const detail = rejected.length ? `<div class="table-scroll" style="margin-top:10px"><table><tr><th>Rejected market</th><th>Stored type</th><th>Settlement</th><th>Reason(s)</th></tr><tbody>${rejected.map((market: any) => `<tr><td style="text-align:left;white-space:normal;min-width:260px">${market.title}</td><td>${hz(market.stored?.market_type)}</td><td>${market.settlement ? new Date(market.settlement).toLocaleString() : '—'}</td><td style="text-align:left;white-space:normal">${(market.rejection_reasons || []).map(hz).join(' · ') || 'unspecified'}</td></tr>`).join('')}</tbody></table></div>` : '';
+  const detail = rejected.length ? `<div class="table-scroll" style="margin-top:10px"><table><tr><th>Rejected market</th><th>Stored type</th><th>Settlement</th><th>Reason(s)</th></tr><tbody>${rejected.map((market: any) => `<tr><td style="text-align:left;white-space:normal;min-width:260px">${escapeHtml(market.title)}</td><td>${hz(market.stored?.market_type)}</td><td>${market.settlement ? new Date(market.settlement).toLocaleString() : '—'}</td><td style="text-align:left;white-space:normal">${(market.rejection_reasons || []).map(hz).join(' · ') || 'unspecified'}</td></tr>`).join('')}</tbody></table></div>` : '';
   return `<div class="cards">
     <div class="card"><div class="k">Open markets audited</div><div class="v">${v.total ?? 0}</div><div class="s">every stored open market in scope</div></div>
     <div class="card"><div class="k">Fit candidates</div><div class="v green">${v.fit_candidates ?? 0}</div><div class="s">complete inputs</div></div>
     <div class="card"><div class="k">Rejected</div><div class="v ${v.rejected ? 'gold' : ''}">${v.rejected ?? 0}</div><div class="s">quality is not weakened to increase coverage</div></div>
     <div class="card"><div class="k">Needs review</div><div class="v ${v.mismatches ? 'red' : ''}">${v.mismatches ?? 0}</div><div class="s">stored vs current classifier mismatch</div></div>
-  </div>${detail}<div class="chain-footnote">${v.validation?.note || ''}</div>`;
+  </div>${detail}<div class="chain-footnote">${escapeHtml(v.validation?.note || '')}</div>`;
 }
 
 export function renderProductionHealth(v: any, asset: string): string {
@@ -252,7 +261,7 @@ export function renderCrossAssetImplied(aligned: any): string {
     const move = s.spot > 0 ? (s.crowd_implied_median / s.spot - 1) * 100 : null;
     const up = s.probability_above_spot == null ? null : s.probability_above_spot * 100;
     return `<div class="index-card">
-      <div class="index-head"><b>${s.asset}</b><span class="provenance fitted">fitted</span></div>
+      <div class="index-head"><b>${escapeHtml(s.asset)}</b><span class="provenance fitted">fitted</span></div>
       <div class="index-value ${cls(move)}">${move == null ? '—' : (move >= 0 ? '+' : '') + num(move, 2) + '%'}</div>
       <div class="index-sub">median ${usd(s.crowd_implied_median)}</div>
       <div class="index-row"><span>P(finish &gt; fit-time spot)</span><b>${up == null ? '—' : num(up, 1) + '%'}</b></div>
@@ -282,7 +291,7 @@ export function renderRepricing(rows: any[]): string {
   if (!rows?.length) return '<div class="empty">Awaiting enough history for repricing windows</div>';
   const ch = (v: any) => v == null ? '—' : `<span class="${cls(v)}">${v >= 0 ? '+' : ''}${num(v * 100, 1)}pt</span>`;
   return `<table><tr><th>Market</th><th>Prob</th><th>1h</th><th>4h</th><th>24h</th><th>7d</th><th>Score</th></tr><tbody>${rows.map((r: any) => `<tr>
-    <td style="text-align:left;white-space:normal;max-width:260px">${r.title}</td><td class="mono">${num(r.probability * 100, 1)}%</td>
+    <td style="text-align:left;white-space:normal;max-width:260px">${escapeHtml(r.title)}</td><td class="mono">${num(r.probability * 100, 1)}%</td>
     <td class="mono">${ch(r.change1h)}</td><td class="mono">${ch(r.change4h)}</td><td class="mono">${ch(r.change24h)}</td><td class="mono">${ch(r.change7d)}</td><td class="mono">${num(r.repricingScore, 2)}</td></tr>`).join('')}</tbody></table>`;
 }
 
@@ -330,8 +339,8 @@ export function renderLevelHealth(v: any): string {
 export function renderContagion(v: any): string {
   const rows = v?.links || [];
   if (!rows.length) return '<div class="empty">Cross-asset spot history is warming up</div>';
-  return `<div class="sticker" style="margin-bottom:8px">base ${v.base} · ${v.window} · ${v.bucket} buckets · n=${v.sampleSize}</div>
-    ${rows.map((r: any) => `<div class="scalerow"><div class="lbl"><b>${r.asset}</b></div><div class="track"><span style="width:${Math.min(100, Math.abs(r.correlation) * 100)}%;background:var(--${r.correlation < 0 ? 'red' : 'teal'})"></span></div><div class="val mono" style="width:130px">β ${num(r.beta, 2)} · ρ ${num(r.correlation, 2)}</div></div>`).join('')}`;
+  return `<div class="sticker" style="margin-bottom:8px">base ${escapeHtml(v.base)} · ${escapeHtml(v.window)} · ${escapeHtml(v.bucket)} buckets · n=${v.sampleSize}</div>
+    ${rows.map((r: any) => `<div class="scalerow"><div class="lbl"><b>${escapeHtml(r.asset)}</b></div><div class="track"><span style="width:${Math.min(100, Math.abs(r.correlation) * 100)}%;background:var(--${r.correlation < 0 ? 'red' : 'teal'})"></span></div><div class="val mono" style="width:130px">β ${num(r.beta, 2)} · ρ ${num(r.correlation, 2)}</div></div>`).join('')}`;
 }
 
 export function renderDistributionShift(v: any): string {
@@ -346,10 +355,10 @@ export function renderDistributionShift(v: any): string {
     <td class="mono ${cls(window.rate_pct_per_day)}">${signed(window.rate_pct_per_day, '%/d')}</td>
     <td>${window.status === 'available' ? '<span class="pill up">available</span>' : `<span class="pill flat">${hz(window.reason_code)}</span>`}</td>
   </tr>`).join('');
-  return `<div style="margin-bottom:10px"><span class="provenance derived">derived</span><span class="sticker">${v.series_id} · settles ${new Date(v.expires_at).toLocaleString()}</span></div>
+  return `<div style="margin-bottom:10px"><span class="provenance derived">derived</span><span class="sticker">${escapeHtml(v.series_id)} · settles ${new Date(v.expires_at).toLocaleString()}</span></div>
     <div class="metric-grid compact-grid"><div class="card"><div class="k">Median now</div><div class="v">${usd(windows[0]?.median_now)}</div><div class="s">observed ${new Date(v.observed_at).toLocaleString()}</div></div></div>
     <table><tr><th>Window</th><th>Baseline timestamp</th><th>Median then</th><th>Change</th><th>Daily rate</th><th>Availability</th></tr><tbody>${rows}</tbody></table>
-    <div class="sticker muted" style="margin-top:8px">${v.provenance?.baseline_rule || ''}</div>`;
+    <div class="sticker muted" style="margin-top:8px">${escapeHtml(v.provenance?.baseline_rule || '')}</div>`;
 }
 
 export function renderNarrativeHeatmap(v: any): string {
@@ -365,7 +374,7 @@ export function renderNarrativeHeatmap(v: any): string {
       const bearish = c.direction === 'bearish';
       return `<td><span class="pill ${bearish ? 'down' : 'up'}">${bearish ? '−' : '+'}${num(c.exposure * 100, 0)}</span></td>`;
     }).join('');
-    return `<tr><td style="text-align:left;white-space:normal"><b>${n.label}</b></td><td class="mono ${cls(n.momentum)}">${n.momentum == null ? '—' : signedPct(n.momentum)}</td><td class="mono ${cls(n.capital_flow)}">${n.capital_flow == null ? '—' : num(n.capital_flow, 1)}</td>${matrix}</tr>`;
+    return `<tr><td style="text-align:left;white-space:normal"><b>${escapeHtml(n.label)}</b></td><td class="mono ${cls(n.momentum)}">${n.momentum == null ? '—' : signedPct(n.momentum)}</td><td class="mono ${cls(n.capital_flow)}">${n.capital_flow == null ? '—' : num(n.capital_flow, 1)}</td>${matrix}</tr>`;
   }).join('');
   return `<table><tr><th style="text-align:left">Narrative</th><th>Momentum</th><th>Cap flow</th>${head}</tr><tbody>${body}</tbody></table>
     <div class="sticker" style="margin-top:8px">cell = signed conviction exposure · green bullish · red bearish</div>`;
@@ -375,7 +384,7 @@ export function renderNarrativeCorrelations(rows: any[]): string {
   if (!rows?.length) return '<div class="empty">Narrative correlation history is warming up</div>';
   const body = rows.flatMap((n: any) => (n.correlatedAssets || []).map((r: any) => ({ ...r, narrativeLabel: n.label || n.narrative })))
     .sort((a: any, b: any) => (b.impactStrength || 0) - (a.impactStrength || 0))
-    .map((r: any) => `<tr><td style="text-align:left">${r.narrativeLabel}</td><td><b>${r.asset}</b></td><td class="mono ${cls(r.correlation)}">${r.correlation >= 0 ? '+' : ''}${num(r.correlation, 3)}</td><td class="mono">${num(r.impactStrength * 100, 1)}%</td><td class="mono muted">${r.sampleSize}</td></tr>`).join('');
+    .map((r: any) => `<tr><td style="text-align:left">${escapeHtml(r.narrativeLabel)}</td><td><b>${escapeHtml(r.asset)}</b></td><td class="mono ${cls(r.correlation)}">${r.correlation >= 0 ? '+' : ''}${num(r.correlation, 3)}</td><td class="mono">${num(r.impactStrength * 100, 1)}%</td><td class="mono muted">${r.sampleSize}</td></tr>`).join('');
   if (!body) return '<div class="empty">No narrative/asset links yet</div>';
   return `<table><tr><th style="text-align:left">Narrative</th><th>Asset</th><th>ρ</th><th>Impact</th><th>n</th></tr><tbody>${body}</tbody></table>
     <div class="sticker" style="margin-top:8px">ρ compares changes in narrative probability with changes in spot; impact = |ρ|</div>`;
@@ -393,7 +402,7 @@ export function renderSentimentV2(v: any): string {
   const clr = (l: string) => (l && /bull/i.test(l) ? 'green' : l && /bear/i.test(l) ? 'red' : 'gold');
   const pill = (l: string) => (l && /bull/i.test(l) ? 'up' : l && /bear/i.test(l) ? 'down' : '');
   const head = h
-    ? `<div style="font-size:22px;font-weight:800" class="${clr(h.label)}">${h.label}<span class="sticker"> · ${h.bucket} · score ${num(h.score)}</span></div>
+    ? `<div style="font-size:22px;font-weight:800" class="${clr(h.label)}">${escapeHtml(h.label)}<span class="sticker"> · ${escapeHtml(h.bucket)} · score ${num(h.score)}</span></div>
        <div class="legend" style="margin-top:8px">
          <span>Bias <span class="${cls(h.bias)}">${num(h.bias, 3)}</span></span>
          <span>Drift <span class="${cls(h.drift)}">${num(h.drift, 3)}</span></span>
@@ -408,10 +417,10 @@ export function renderSentimentV2(v: any): string {
   const rows = (v.buckets || [])
     .map((b: any) => {
       if (b.score == null)
-        return `<tr><td style="text-align:left">${b.bucket}</td><td colspan="4" class="muted">${b.n_markets} mkts · insufficient</td></tr>`;
+        return `<tr><td style="text-align:left">${escapeHtml(b.bucket)}</td><td colspan="4" class="muted">${b.n_markets} mkts · insufficient</td></tr>`;
       return `<tr>
-        <td style="text-align:left">${b.bucket} <span class="muted" style="font-size:10px">${b.n_markets} mkts</span></td>
-        <td><span class="pill ${pill(b.label)}">${b.label}</span> <span class="mono">${num(b.score)}</span></td>
+        <td style="text-align:left">${escapeHtml(b.bucket)} <span class="muted" style="font-size:10px">${b.n_markets} mkts</span></td>
+        <td><span class="pill ${pill(b.label)}">${escapeHtml(b.label)}</span> <span class="mono">${num(b.score)}</span></td>
         <td class="mono ${cls(b.drift)}">${num(b.drift, 3)}</td>
         <td class="mono ${cls(b.skew5)}">${num(b.skew5, 3)}</td>
         <td class="mono ${cls(b.momentum_z)}">${num(b.momentum_z, 2)}</td></tr>`;
@@ -426,7 +435,7 @@ export function renderSentimentV2(v: any): string {
        <table><tr><th>Market</th><th>Model</th><th>Market</th><th>Resid</th></tr><tbody>${dis
          .map(
            (x: any) =>
-             `<tr><td style="text-align:left" class="mono" title="${x.marketId}">${String(x.marketId).slice(0, 10)}…</td><td class="mono">${num(x.modelP)}</td><td class="mono">${num(x.marketP)}</td><td class="mono ${cls(x.residual)}">${num(x.residual, 3)}</td></tr>`,
+             `<tr><td style="text-align:left" class="mono" title="${escapeHtml(x.marketId)}">${escapeHtml(String(x.marketId).slice(0, 10))}…</td><td class="mono">${num(x.modelP)}</td><td class="mono">${num(x.marketP)}</td><td class="mono ${cls(x.residual)}">${num(x.residual, 3)}</td></tr>`,
          )
          .join('')}</tbody></table>`
     : '';
@@ -435,7 +444,7 @@ export function renderSentimentV2(v: any): string {
     h && h.dispersion_gap != null
       ? `<div class="sticker" style="margin-top:8px">Dispersion gap <b class="mono ${cls(h.dispersion_gap)}">${num(h.dispersion_gap, 3)}</b> · fitted width − realized-vol anchor</div>`
       : '';
-  const src = v.source ? `<div class="sticker muted" style="margin-top:6px">source: ${v.source} · canonical selected-settlement interpretation</div>` : '';
+  const src = v.source ? `<div class="sticker muted" style="margin-top:6px">source: ${escapeHtml(v.source)} · canonical selected-settlement interpretation</div>` : '';
   return head + table + disTable + divg + src;
 }
 
@@ -488,8 +497,8 @@ export function renderHolders(h: any): string {
     .slice(0, 10);
   const rows = holders.map((t: any) => {
     const holderName = t.name && !/^0x[0-9a-f]{20,}$/i.test(t.name) ? t.name : t.wallet_address ? `${t.wallet_address.slice(0, 8)}…${t.wallet_address.slice(-4)}` : '—';
-    return `<tr><td style="text-align:left" title="${t.wallet_address || ''}">${holderName}</td>
-    <td><span class="pill ${t.tone}">${t.sd}</span></td>
+    return `<tr><td style="text-align:left" title="${escapeHtml(t.wallet_address || '')}">${escapeHtml(holderName)}</td>
+    <td><span class="pill ${t.tone}">${escapeHtml(t.sd)}</span></td>
     <td class="mono muted">${hz(t.holder_class)}</td>
     <td class="mono">${t.smart_score == null ? '—' : num(t.smart_score, 1)}</td>
     <td class="mono">${usd(t.aum_usd)}</td>
@@ -509,7 +518,7 @@ export function renderHolders(h: any): string {
     <div class="bar" style="height:16px;margin:10px 0">${bar}</div>
     <div class="legend">${legend}</div>
     <div class="section-label" style="margin-top:18px">COHORT COMPARISON</div>
-    <div class="cards holder-metrics">${cohortCards.map((cohort) => metric(`${cohort.label} allocation`, cohort.leaderShare == null ? 'No positions' : `${num(cohort.leaderShare * 100, 1)}% ${cohort.leader.name}`, `${usd(cohort.total)} covered ${cohort.label.toLowerCase()} AUM`, cohort.leaderShare == null ? 'muted' : '')).join('')}${ws.map((outcome: any) => metric(`${outcome.name} smart score`, outcome.smart_score == null ? 'Unavailable' : `${num(outcome.smart_score, 1)}/100`, outcome.smart_score == null ? 'insufficient prior closed-position history' : `${num(outcome.smart_score_coverage_pct || 0, 1)}% of ${outcome.name} AUM scored`, outcome.tone === 'up' ? 'green' : outcome.tone === 'down' ? 'red' : '')).join('')}</div>
+    <div class="cards holder-metrics">${cohortCards.map((cohort) => metric(`${cohort.label} allocation`, cohort.leaderShare == null ? 'No positions' : `${num(cohort.leaderShare * 100, 1)}% ${escapeHtml(cohort.leader.name)}`, `${usd(cohort.total)} covered ${cohort.label.toLowerCase()} AUM`, cohort.leaderShare == null ? 'muted' : '')).join('')}${ws.map((outcome: any) => metric(`${escapeHtml(outcome.name)} smart score`, outcome.smart_score == null ? 'Unavailable' : `${num(outcome.smart_score, 1)}/100`, outcome.smart_score == null ? 'insufficient prior closed-position history' : `${num(outcome.smart_score_coverage_pct || 0, 1)}% of ${escapeHtml(outcome.name)} AUM scored`, outcome.tone === 'up' ? 'green' : outcome.tone === 'down' ? 'red' : '')).join('')}</div>
     <div class="sticker" style="margin:12px 0 4px"><span class="provenance observed">observed</span>SIZE MIX WITHIN EACH OUTCOME — W whale · D dolphin · S shrimp</div>
     ${comp}
     <div class="holder-history-note"><b>Accumulation &amp; exits:</b> not shown until historical wallet quantities are stored; AUM changes alone can be price-driven.</div>
@@ -528,7 +537,7 @@ export function renderTail(t: any): string {
     <div class="val mono">${num(l.probability_finish_below * 100, 1)}%</div></div>`).join('');
   const q = t.quantile_loss || {}, es = t.expected_shortfall || {}, bal = t.tail_balance_10pct || {};
   const metric = (label: string, value: any, detail: string) => `<div class="card"><div class="k">${label}</div><div class="v mono">${value == null ? '—' : `${value >= 0 ? '+' : ''}${num(value, 1)}%`}</div><div class="s">${detail}</div></div>`;
-  return `<div><span class="provenance fitted">canonical</span><span class="sticker">settles ${t.expires_at ? new Date(t.expires_at).toLocaleString() : '—'} · ${t.model_version}</span></div>
+  return `<div><span class="provenance fitted">canonical</span><span class="sticker">settles ${t.expires_at ? new Date(t.expires_at).toLocaleString() : '—'} · ${escapeHtml(t.model_version)}</span></div>
     <div style="margin-top:8px">${rows}</div>
     <div class="metric-grid compact-grid" style="margin-top:10px">${metric('5% quantile loss', q.p05_return_pct, `P5 price ${usd(q.p05_price)}`)}${metric('ES 5%', es.p05_return_pct, `mean price in worst 5% ${usd(es.p05_mean_price)}`)}
       <div class="card"><div class="k">10% tail balance</div><div class="v mono">${bal.downside_to_upside_ratio == null ? '—' : num(bal.downside_to_upside_ratio, 2) + '×'}</div><div class="s">P(−10%) / P(+10%)</div></div></div>
@@ -556,8 +565,8 @@ export function renderCanonicalLevels(levels: any[]): string {
 export function renderFlow(f: any): string {
   const rows = f?.markets || [];
   if (!rows.length) return '<div class="empty">Awaiting 24h history</div>';
-  const body = rows.map((r: any) => `<tr><td style="text-align:left;white-space:normal;max-width:300px">${r.title}</td>
-    <td>${r.asset || '—'}</td>
+  const body = rows.map((r: any) => `<tr><td style="text-align:left;white-space:normal;max-width:300px">${escapeHtml(r.title)}</td>
+    <td>${escapeHtml(r.asset || '—')}</td>
     <td class="mono ${cls(r.beliefFlow)}">${r.beliefFlow >= 0 ? '+' : ''}${num(r.beliefFlow, 1)}</td>
     <td class="mono ${cls(r.change24h)}">${r.change24h == null ? '—' : (r.change24h >= 0 ? '+' : '') + num(r.change24h * 100, 1) + 'pt'}</td>
     <td class="mono muted">${num(r.informationVelocity * 100, 2)}</td></tr>`).join('');
@@ -593,7 +602,7 @@ export function renderMarketDisagreements(v2: any, shift: any, holders: any): st
     `<div class="card"><div class="k">Holder-cohort difference</div><div class="v mono ${cls(holderGap)}">${holderGap == null ? '—' : `${holderGap >= 0 ? '+' : ''}${num(holderGap * 100, 1)}pp`}</div><div class="s">large-holder minus small-holder YES allocation</div></div>`,
   ].join('');
   const table = dis.length ? `<table><tr><th>Market</th><th>Fitted P</th><th>Market P</th><th>Residual</th><th>Weight</th></tr><tbody>${dis.slice(0, 12).map((x: any) => `<tr>
-    <td style="text-align:left" class="mono" title="${x.marketId}">${String(x.marketId).slice(0, 14)}…</td>
+    <td style="text-align:left" class="mono" title="${escapeHtml(x.marketId)}">${escapeHtml(String(x.marketId).slice(0, 14))}…</td>
     <td class="mono">${num(x.modelP * 100, 1)}%</td><td class="mono">${num(x.marketP * 100, 1)}%</td>
     <td class="mono ${cls(x.residual)}">${x.residual >= 0 ? '+' : ''}${num(x.residual * 100, 1)}pp</td><td class="mono">${num(x.weight, 2)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No fitted-versus-market residuals above the configured threshold</div>';
   return `<div class="metric-grid">${cards}</div><div class="sticker" style="margin:14px 0 6px"><span class="provenance fitted">fitted</span>MODEL–MARKET RESIDUALS</div>${table}
@@ -612,10 +621,13 @@ export function renderFeaturedMetrics(ad: any): string {
       if (m.unit === 'percentile_score') return `${num(m.value, 0)}/100`;
       return num(m.value);
     };
-    return apiItems.map((m: any) => `<div class="feature-row">
-      <span class="provenance ${m.provenance}">${m.provenance}</span>
-      <div class="feature-copy"><b>${m.label}</b><span>${m.methodology}${m.window ? ` · ${m.window}` : ''}${m.status !== 'available' ? ` · ${String(m.status).replace('_', ' ')}` : ''}</span></div>
-      <strong class="mono">${showValue(m)}</strong></div>`).join('') +
+    return apiItems.map((m: any) => {
+      const provenance = ['observed', 'derived', 'fitted'].includes(m.provenance) ? m.provenance : 'derived';
+      return `<div class="feature-row">
+      <span class="provenance ${provenance}">${escapeHtml(m.provenance)}</span>
+      <div class="feature-copy"><b>${escapeHtml(m.label)}</b><span>${escapeHtml(m.methodology)}${m.window ? ` · ${escapeHtml(m.window)}` : ''}${m.status !== 'available' ? ` · ${escapeHtml(String(m.status).replace('_', ' '))}` : ''}</span></div>
+      <strong class="mono">${showValue(m)}</strong></div>`;
+    }).join('') +
       '<div class="sticker muted" style="margin-top:8px">Featured by magnitude and availability only. The API explicitly returns recommendation: null.</div>';
   }
   return '<div class="empty">No canonical selected-settlement featured metrics are available</div>';
@@ -623,8 +635,8 @@ export function renderFeaturedMetrics(ad: any): string {
 
 export function renderSurprises(rows: any[]): string {
   if (!rows || !rows.length) return '<div class="empty">Awaiting 24h history</div>';
-  const body = rows.map((r) => `<tr><td style="text-align:left;white-space:normal;max-width:300px">${r.title}</td>
-    <td>${r.asset || '—'}</td><td class="mono">${num(r.probability * 100, 0)}%</td>
+  const body = rows.map((r) => `<tr><td style="text-align:left;white-space:normal;max-width:300px">${escapeHtml(r.title)}</td>
+    <td>${escapeHtml(r.asset || '—')}</td><td class="mono">${num(r.probability * 100, 0)}%</td>
     <td class="mono ${cls(r.change24h)}">${r.change24h == null ? '—' : (r.change24h >= 0 ? '+' : '') + num(r.change24h * 100, 1) + 'pt'}</td>
     <td class="mono ${cls(r.surprise)}">${r.surprise == null ? '—' : (r.surprise >= 0 ? '+' : '') + num(r.surprise * 100, 1) + 'pt'}</td></tr>`).join('');
   return `<table><tr><th>Market</th><th>Asset</th><th>Prob</th><th>24h Δ</th><th>Surprise</th></tr><tbody>${body}</tbody></table>`;
@@ -633,7 +645,7 @@ export function renderSurprises(rows: any[]): string {
 export function renderNarratives(rows: any[]): string {
   if (!rows || !rows.length) return '<div class="empty">No narratives</div>';
   rows = [...rows].sort((a, b) => Math.abs(b.velocity_48h_pct || 0) - Math.abs(a.velocity_48h_pct || 0));
-  const body = rows.map((n) => `<tr><td style="text-align:left">${n.label}</td>
+  const body = rows.map((n) => `<tr><td style="text-align:left">${escapeHtml(n.label)}</td>
     <td class="mono">${num(n.aggregate_probability * 100, 0)}%</td>
     <td class="mono ${cls(n.velocity_48h_pct)}">${pct(n.velocity_48h_pct, 1)}</td>
     <td class="mono ${cls(n.capital_flow)}">${n.capital_flow == null ? '—' : num(n.capital_flow, 1)}</td>

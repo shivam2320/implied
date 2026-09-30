@@ -1,7 +1,10 @@
 /** @type {import('next').NextConfig} */
 // Normalize the deploy value so `https://api.example.com/` does not produce
 // rewrite destinations such as `https://api.example.com//v1/...`.
-const API_ORIGIN = (process.env.API_ORIGIN || 'http://localhost:4000').replace(/\/+$/, '');
+const DEFAULT_API_ORIGIN = process.env.NODE_ENV === 'production'
+  ? 'https://implied.osirislabs.xyz'
+  : 'http://localhost:4000';
+const API_ORIGIN = (process.env.API_ORIGIN || DEFAULT_API_ORIGIN).replace(/\/+$/, '');
 const nextConfig = {
   reactStrictMode: true,
   // Proxy API + websocket to the Implied backend so the browser talks same-origin

@@ -72,7 +72,7 @@ export function distributionDto(row: ImpliedDistributionSnapshot) {
       measurement: 'exact-settlement prediction-market terminal-price distribution',
       constraint_semantics: {
         terminal: 'direct terminal CDF constraint',
-        touch: 'drift-aware GBM first-passage constraint within each mixture path regime',
+        touch: 'Sozu reflection-principle approximation: twice the matched terminal tail probability',
       },
       series_id: row.expiresAt ? `${row.asset}:${row.expiresAt.getTime()}` : null,
       settlement_scope: row.expiresAt ? 'exact' : 'legacy-unknown',

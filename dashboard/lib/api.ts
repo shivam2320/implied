@@ -13,7 +13,12 @@ export interface ApiOptions { signal?: AbortSignal }
 export async function api<T = any>(path: string, options: ApiOptions = {}): Promise<T> {
   const r = await fetch('/v1' + path, { headers: { 'x-api-key': getKey() }, signal: options.signal });
   if (!r.ok) {
-    const e: any = new Error('HTTP ' + r.status);
+    let detail = '';
+    try {
+      const body = await r.json();
+      detail = body?.error?.message || body?.message || '';
+    } catch { /* response has no JSON error body */ }
+    const e: any = new Error(detail || `Request failed (${r.status})`);
     e.status = r.status;
     throw e;
   }

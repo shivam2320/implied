@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { ASSETS, hz, num, sigClass } from '@/lib/format';
-import { tryApi, ENV_API_KEY } from '@/lib/api';
+import { api, tryApi, ENV_API_KEY } from '@/lib/api';
 import * as P from '@/lib/panels';
 import dynamic from 'next/dynamic';
 const LevelsHeatmap = dynamic(() => import('./LevelsHeatmap'), { ssr: false });
@@ -76,6 +76,8 @@ export default function Dashboard() {
   const [apiKey, setApiKey] = useState(ENV_API_KEY);
   const [keyDraft, setKeyDraft] = useState(ENV_API_KEY);
   const [updated, setUpdated] = useState('—');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<{ status?: number; message: string } | null>(null);
   const [live, setLive] = useState(false);
   const [events, setEvents] = useState<Ev[]>([]);
   const [gd, setGd] = useState<any>({});
@@ -115,6 +117,7 @@ export default function Dashboard() {
     const run = async () => {
       if (running) return;
       running = true;
+      setLoading(true);
       try {
         const a = asset;
         const adSpecs: RequestSpec[] = [];
@@ -131,7 +134,7 @@ export default function Dashboard() {
         );
         const bundlePath = `/assets/${a}/dashboard${sq ? `${sq}&limit=120` : '?limit=120'}`;
         const [dashboardBundle, nextAd, nextGd] = await Promise.all([
-          tryApi(bundlePath, { signal: controller.signal }),
+          api(bundlePath, { signal: controller.signal }),
           fetchNamed(adSpecs, controller.signal),
           fetchNamed(gdSpecs, controller.signal),
         ]);
@@ -160,8 +163,25 @@ export default function Dashboard() {
         };
         setAd((previous: any) => ({ ...previous, ...nextAd, ...canonical }));
         setGd((previous: any) => ({ ...previous, ...nextGd }));
-        if (alive) setUpdated('updated ' + new Date().toLocaleTimeString());
+        if (alive) {
+          setLoadError(null);
+          setUpdated('updated ' + new Date().toLocaleTimeString());
+        }
+      } catch (error: any) {
+        if (!alive || controller.signal.aborted || error?.name === 'AbortError') return;
+        const status = typeof error?.status === 'number' ? error.status : undefined;
+        const message = status === 401 || status === 403
+          ? 'The dashboard API key is missing or invalid. Update it in Settings.'
+          : status === 404 && seriesId
+            ? 'This settlement is no longer available. Switch to the latest canonical settlement.'
+            : status === 429
+              ? 'The API rate limit was reached. The dashboard will retry automatically.'
+              : status && status >= 500
+                ? 'The measurement API is temporarily unavailable. The dashboard will retry automatically.'
+                : 'The dashboard could not reach the measurement API. Check the API origin and network connection.';
+        setLoadError({ status, message });
       } finally {
+        if (alive) setLoading(false);
         running = false;
       }
     };
@@ -314,7 +334,7 @@ export default function Dashboard() {
             ))}
           </div>
           <div className="spacer" />
-          <div className="connection-state"><span className={'dot' + (live ? ' on' : '')} />{live ? 'streaming' : 'stream offline'}</div>
+          <div className="connection-state"><span className={'dot' + (live ? ' on' : '')} />{live ? 'live updates' : '60s refresh'}</div>
           <div className="updated-at">{updated}</div>
           <button className="refresh-button" onClick={() => setRefreshTick((value) => value + 1)} aria-label="Refresh measurements">↻ <span>Refresh</span></button>
           <button className={'settings-button' + (view === 'settings' ? ' active' : '')} onClick={() => pickView('settings')} aria-label="Open settings" aria-pressed={view === 'settings'}>⚙</button>
@@ -333,6 +353,13 @@ export default function Dashboard() {
           <div className="context-fact"><span>Model</span><strong className="mono">{scope?.model_version || '—'}</strong></div>
           <div className={'context-status ' + availability}><span>Canonical fit</span><strong>{availability}</strong></div>
         </div>
+
+        {loadError ? <div className="system-banner error" role="alert">
+          <div><strong>Data connection problem</strong><span>{loadError.message}</span></div>
+          {loadError.status === 404 && seriesId ? <button onClick={() => pickSeries('')}>Use latest settlement</button> : null}
+          <button onClick={() => setRefreshTick((value) => value + 1)}>Retry now</button>
+        </div> : null}
+        {loading && !ad.dashboardBundle ? <div className="system-banner loading" role="status"><div><strong>Loading measurements</strong><span>Connecting to the canonical dashboard API…</span></div></div> : null}
 
         <main>
           <div className="page-heading">
@@ -435,7 +462,8 @@ export default function Dashboard() {
             <div className="section-label">HISTORICAL CALIBRATION <span>resolved outcomes only</span></div>
             <Panel title="Distribution Calibration" tag="PIT · interval coverage · median calibration" html={P.renderModelHealth(ad.modelHealth)} />
             <Panel title="Level Calibration" tag="declared certainty vs realized support/resistance hold rate" html={P.renderLevelHealth(ad.levelHealth)} />
-            <Panel title="Debias Calibration" tag="fixed pre-resolution snapshots · out of sample" html={P.renderDebiasHealth(ad.debiasHealth)} />
+            <div className="section-label">ACTIVE PROBABILITY TRANSFORM <span>runtime model and provenance by tenor</span></div>
+            <Panel title="Debias Model" tag="active beta table · validation status by tenor" html={P.renderDebiasHealth(ad.debiasHealth)} />
             <div className="panel methodology"><h3>Methodology &amp; Limitations</h3><p>Implied derives descriptive measurements from Polymarket prices. Fitted distributions depend on market semantics, executable-book quality, model assumptions and exact-settlement coverage. They are not forecasts, expected values, price targets or trading recommendations.</p><p>Passing a statistical gate means the available resolved sample did not reveal a material failure under that gate. It is not proof of calibration. Thin, stale, unidentified or unmatched inputs remain unavailable rather than being filled with nearby contracts.</p></div>
           </section>
 
@@ -458,7 +486,7 @@ export default function Dashboard() {
             <div className="panel"><h3>API Key</h3>
               <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                 <input className="key" value={keyDraft} onChange={(e) => setKeyDraft(e.target.value)} placeholder="x-api-key" />
-                <button className="primary" onClick={saveKey}>Save &amp; reload</button>
+                <button className="primary" onClick={saveKey}>Save &amp; reconnect</button>
               </div>
               <div className="sticker" style={{ marginTop: 8 }}>The key defaults to <span className="mono">NEXT_PUBLIC_API_KEY</span> from the deploy env; a value entered here overrides it for this browser.</div>
               <div className="sticker" style={{ marginTop: 6 }}>API origin is set server-side via <span className="mono">API_ORIGIN</span> (proxied at <span className="mono">/v1</span>).</div>

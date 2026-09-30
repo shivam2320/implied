@@ -68,7 +68,7 @@ class PolymarketGammaSource implements MarketSource {
     // 2) Near-dated markets by volume (guarantees today's/this-week's/this-month's
     //    price ladders are ingested even though they're lower volume).
     const nearMax = new Date(now.getTime() + PolymarketGammaSource.NEAR_DATED_DAYS * 86_400_000);
-    await this.collect(byId, Math.min(target, 200), {
+    await this.collectBestEffort(byId, Math.min(target, 200), 'near-dated', {
       end_date_min: now.toISOString(),
       end_date_max: nearMax.toISOString(),
     });
@@ -79,7 +79,7 @@ class PolymarketGammaSource implements MarketSource {
     //    up/down noise that shares the window is typed UP_DOWN and ignored by the
     //    price engines.
     const soon = new Date(now.getTime() + PolymarketGammaSource.IMMINENT_HOURS * 3_600_000);
-    await this.collect(byId, 250, {
+    await this.collectBestEffort(byId, 250, 'imminent', {
       end_date_min: now.toISOString(),
       end_date_max: soon.toISOString(),
       order: 'endDate',
@@ -90,7 +90,7 @@ class PolymarketGammaSource implements MarketSource {
     //    engine + market regime. These live under non-crypto tags, so fetch each
     //    explicitly, top-by-volume. Capped per tag — small next to the price passes.
     for (const tagId of config.ingestion.eventTagIds) {
-      await this.collect(byId, PolymarketGammaSource.EVENT_TAG_LIMIT, { tag_id: String(tagId) });
+      await this.collectBestEffort(byId, PolymarketGammaSource.EVENT_TAG_LIMIT, `event-tag:${tagId}`, { tag_id: String(tagId) });
     }
 
     const all = [...byId.values()];
@@ -111,6 +111,24 @@ class PolymarketGammaSource implements MarketSource {
         if (id) into.set(String(id), m);
       }
       if (page.length < PolymarketGammaSource.PAGE) break; // last page
+    }
+  }
+
+  /**
+   * Supplemental passes improve coverage but must not discard the successful
+   * primary market snapshot when one filtered Gamma page is temporarily down.
+   * Rows collected before the failure remain in the de-duplicated result.
+   */
+  private async collectBestEffort(
+    into: Map<string, RawPolymarketMarket>,
+    target: number,
+    pass: string,
+    extra: Record<string, string>,
+  ): Promise<void> {
+    try {
+      await this.collect(into, target, extra);
+    } catch (err) {
+      logger.warn({ err, pass, retainedMarkets: into.size }, 'supplemental Polymarket pass failed; retaining collected markets');
     }
   }
 
