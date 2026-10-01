@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { createChart, ColorType, LineStyle, CrosshairMode, type IChartApi, type ISeriesApi, type IPriceLine } from 'lightweight-charts';
+import { createChart, ColorType, LineStyle, CrosshairMode, type AutoscaleInfoProvider, type IChartApi, type ISeriesApi, type IPriceLine } from 'lightweight-charts';
 import { usd, num } from '@/lib/format';
 
 // Real TradingView candles (lightweight-charts) with our market-implied
@@ -9,6 +9,8 @@ import { usd, num } from '@/lib/format';
 
 type Candle = { time: number; open: number; high: number; low: number; close: number };
 type Level = { price: number; certainty: number; strength: string; basis?: 'terminal' | 'barrier'; event?: string };
+type OverlayLine = { price: number; color: string; width: 1 | 2; style: LineStyle; title: string; kind: 'event' | 'range' };
+type PriceWindow = { low: number; high: number; close: number };
 
 const TF = {
   hourly: { label: '6H', binance: '5m', limit: 72, cbGran: 300 },
@@ -47,6 +49,8 @@ export default function LevelsHeatmap({ lv, asset }: { lv: any; asset: string })
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const linesRef = useRef<IPriceLine[]>([]);
   const [status, setStatus] = useState('loading price…');
+  const [priceWindow, setPriceWindow] = useState<PriceWindow | null>(null);
+  const [showAllLevels, setShowAllLevels] = useState(false);
 
   const canonical = Array.isArray(lv);
   const windowFor = (k: TfKey) => canonical ? lv.find((x: any) => x.bucket === k) : lv?.[k];
@@ -82,8 +86,13 @@ export default function LevelsHeatmap({ lv, asset }: { lv: any; asset: string })
     setStatus('loading price…');
     fetchCandles(asset, tf).then((c) => {
       if (!on || !seriesRef.current) return;
-      if (!c.length) { setStatus('price feed unavailable'); return; }
+      if (!c.length) { setPriceWindow(null); setStatus('price feed unavailable'); return; }
       seriesRef.current.setData(c as any);
+      setPriceWindow({
+        low: Math.min(...c.map((row) => row.low)),
+        high: Math.max(...c.map((row) => row.high)),
+        close: c[c.length - 1]!.close,
+      });
       chartRef.current?.timeScale().fitContent();
       setStatus('');
     });
@@ -96,22 +105,72 @@ export default function LevelsHeatmap({ lv, asset }: { lv: any; asset: string })
     if (!s) return;
     linesRef.current.forEach((l) => s.removePriceLine(l));
     linesRef.current = [];
+    const defaultAutoscaleInfoProvider: AutoscaleInfoProvider = (original) => original();
+    s.applyOptions({ autoscaleInfoProvider: defaultAutoscaleInfoProvider });
     const w = windowFor(tf);
     if (!w) return;
-    const add = (price: number, color: string, lineWidth: 1 | 2, lineStyle: LineStyle, title: string) =>
-      linesRef.current.push(s.createPriceLine({ price, color, lineWidth, lineStyle, axisLabelVisible: true, title }));
+    const overlays: OverlayLine[] = [];
+    const queue = (price: number, color: string, width: 1 | 2, style: LineStyle, title: string, kind: OverlayLine['kind']) =>
+      overlays.push({ price, color, width, style, title, kind });
 
-    (w.support || []).forEach((l: Level) => add(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Finish above · ${num(l.certainty * 100, 0)}%`));
-    (w.resistance || []).forEach((l: Level) => add(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Finish below · ${num(l.certainty * 100, 0)}%`));
-    (w.barrier_support || []).forEach((l: Level) => add(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Dashed, `No dip to · ${num(l.certainty * 100, 0)}%`));
-    (w.barrier_resistance || []).forEach((l: Level) => add(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Dashed, `Not reach · ${num(l.certainty * 100, 0)}%`));
+    (w.support || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Finish above · ${num(l.certainty * 100, 0)}%`, 'event'));
+    (w.resistance || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Finish below · ${num(l.certainty * 100, 0)}%`, 'event'));
+    (w.barrier_support || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Dashed, `No dip to · ${num(l.certainty * 100, 0)}%`, 'event'));
+    (w.barrier_resistance || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Dashed, `Not reach · ${num(l.certainty * 100, 0)}%`, 'event'));
     // expected-range band edges (dotted, faint, labelled)
     (['decent', 'strong', 'very_strong'] as const).forEach((k) => {
       const b = (canonical ? w.range_bands : w.range)?.[k];
       const tag = k === 'very_strong' ? 'Range (wide)' : k === 'strong' ? 'Range' : 'Range (tight)';
-      if (b) { add(b.low, TIER_COLOR[k], 1, LineStyle.Dotted, tag); add(b.high, TIER_COLOR[k], 1, LineStyle.Dotted, tag); }
+      if (b) { queue(b.low, TIER_COLOR[k], 1, LineStyle.Dotted, tag, 'range'); queue(b.high, TIER_COLOR[k], 1, LineStyle.Dotted, tag, 'range'); }
     });
-  }, [lv, tf]);
+
+    // Prefer named terminal/barrier events when a range edge lands at the same
+    // price. Multiple labels at one coordinate otherwise overlap and become
+    // unreadable on the right axis.
+    const unique = overlays.filter((line, index, rows) => rows.findIndex((candidate) =>
+      Math.abs(candidate.price - line.price) <= Math.max(0.01, line.price * 0.0001)) === index);
+
+    let visible = unique;
+    if (!showAllLevels && priceWindow) {
+      const candleSpan = Math.max(priceWindow.high - priceWindow.low, priceWindow.close * 0.01);
+      const low = priceWindow.low - candleSpan * 0.35;
+      const high = priceWindow.high + candleSpan * 0.35;
+      const events = unique.filter((line) => line.kind === 'event');
+      const closestBelow = events.filter((line) => line.price <= priceWindow.close).sort((a, b) => b.price - a.price)[0];
+      const closestAbove = events.filter((line) => line.price >= priceWindow.close).sort((a, b) => a.price - b.price)[0];
+      visible = unique.filter((line) =>
+        (line.price >= low && line.price <= high) || line === closestBelow || line === closestAbove);
+    }
+
+    visible.forEach((line) => linesRef.current.push(s.createPriceLine({
+      price: line.price,
+      color: line.color,
+      lineWidth: line.width,
+      lineStyle: line.style,
+      axisLabelVisible: true,
+      title: line.title,
+    })));
+
+    // lightweight-charts can calculate its first scale before async overlays
+    // arrive. Explicitly extend the candlestick autoscale range with the lines
+    // we actually display so labels are visible without resizing/zooming out.
+    const visiblePrices = visible.map((line) => line.price);
+    const autoscaleInfoProvider: AutoscaleInfoProvider = (original) => {
+      const info = original();
+      if (!info || !visiblePrices.length) return info;
+      return {
+        ...info,
+        priceRange: {
+          minValue: Math.min(info.priceRange.minValue, ...visiblePrices),
+          maxValue: Math.max(info.priceRange.maxValue, ...visiblePrices),
+        },
+      };
+    };
+    s.applyOptions({
+      autoscaleInfoProvider,
+    });
+    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
+  }, [lv, tf, priceWindow, showAllLevels]);
 
   return (
     <div>
@@ -129,6 +188,20 @@ export default function LevelsHeatmap({ lv, asset }: { lv: any; asset: string })
               );
             })
           : <span className="sticker">no levels yet</span>}
+        {available.length ? <>
+          <span style={{ width: 1, height: 24, background: 'var(--line)', marginLeft: 4 }} />
+          <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Levels</span>
+          <button onClick={() => setShowAllLevels(false)} aria-pressed={!showAllLevels} style={{
+            padding: '6px 11px', fontSize: 11, fontWeight: 700, cursor: 'pointer', borderRadius: 7,
+            background: !showAllLevels ? 'rgba(63,224,143,.12)' : 'var(--panel2)', color: !showAllLevels ? 'var(--green)' : 'var(--muted)',
+            border: '1px solid ' + (!showAllLevels ? 'rgba(63,224,143,.35)' : 'var(--line)'),
+          }}>Nearby</button>
+          <button onClick={() => setShowAllLevels(true)} aria-pressed={showAllLevels} style={{
+            padding: '6px 11px', fontSize: 11, fontWeight: 700, cursor: 'pointer', borderRadius: 7,
+            background: showAllLevels ? 'rgba(63,224,143,.12)' : 'var(--panel2)', color: showAllLevels ? 'var(--green)' : 'var(--muted)',
+            border: '1px solid ' + (showAllLevels ? 'rgba(63,224,143,.35)' : 'var(--line)'),
+          }}>All</button>
+        </> : null}
         <span className="sticker" style={{ marginLeft: 'auto' }}>{windowFor(tf) ? `${canonical ? 'exact settlement' : `${windowFor(tf).market_count} markets`} · live ${asset} price` : ''}{status ? ' · ' + status : ''}</span>
       </div>
 
@@ -140,6 +213,7 @@ export default function LevelsHeatmap({ lv, asset }: { lv: any; asset: string })
         <span><i style={{ background: TIER_COLOR.very_strong }} />Very strong</span>
         <span className="muted">· solid = terminal event · dashed = barrier-held event · dotted = terminal range · exact settlement only</span>
       </div>
+      {available.length && !showAllLevels ? <div className="sticker muted" style={{ marginTop: 6 }}>Nearby view keeps the closest level on each side of spot plus levels within the visible price window. Use All to inspect tail boundaries; the detail table always retains every level.</div> : null}
     </div>
   );
 }

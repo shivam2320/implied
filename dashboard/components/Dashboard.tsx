@@ -11,6 +11,7 @@ const DistributionHistoryChart = dynamic(() => import('./DistributionHistoryChar
 const PredictionMarketChain = dynamic(() => import('./PredictionMarketChain'), { ssr: false });
 const ProbabilitySurface = dynamic(() => import('./ProbabilitySurface'), { ssr: false });
 const RepricingWorkspace = dynamic(() => import('./RepricingWorkspace'), { ssr: false });
+const ScenarioLab = dynamic(() => import('./ScenarioLab'), { ssr: false });
 
 type NavItem = { v: string; label: string; ic: string; badge?: string };
 type Group = { group: string; items: NavItem[] };
@@ -26,6 +27,7 @@ const NAV: Group[] = [
 ];
 
 const LABS: NavItem[] = [
+  { v: 'scenario', label: 'Scenario Lab', ic: '◇', badge: 'LAB' },
   { v: 'featured', label: 'Featured Metrics', ic: '✦' },
   { v: 'narratives', label: 'Narratives', ic: '❝' },
   { v: 'live', label: 'Live Measurements', ic: '≈', badge: 'LIVE' },
@@ -40,6 +42,7 @@ const VIEW_META: Record<string, { title: string; description: string; scope: str
   holders: { title: 'Holder Positioning', description: 'Freshness-gated wallet-cohort allocation without claims of information advantage.', scope: 'holder-covered market at selected settlement' },
   quality: { title: 'Data Quality', description: 'Freshness, coverage, identification and realized calibration diagnostics.', scope: 'quality and operations' },
   featured: { title: 'Featured Metrics', description: 'Notable observed, derived and fitted measurements—never recommendations.', scope: 'selected exact settlement' },
+  scenario: { title: 'Scenario Lab', description: 'Build a BTC settlement scenario and see what binary contracts would cost and pay.', scope: 'selected exact settlement · simulated' },
   disagreements: { title: 'Measurement Disagreements', description: 'Descriptive differences between quotes, fitted probabilities and holder cohorts.', scope: 'selected exact settlement' },
   narratives: { title: 'Narratives', description: 'Theme-level aggregates across their own explicitly separate market universe.', scope: 'narrative market universe' },
   live: { title: 'Live Measurements', description: 'Realtime market and distribution measurements with recommendations excluded.', scope: 'event stream' },
@@ -448,6 +451,10 @@ export default function Dashboard() {
 
           <section className={'view' + (view === 'featured' ? ' active' : '')}>
             <Panel title={`Notable ${asset} Measurements`} tag="selected exact settlement · observed · derived · fitted" html={P.renderFeaturedMetrics(ad)} />
+          </section>
+
+          <section className={'view' + (view === 'scenario' ? ' active' : '')}>
+            <ScenarioLab snapshot={ad.distribution} markets={ad.allMarkets || []} asset={asset} />
           </section>
 
           <section className={'view' + (view === 'quality' ? ' active' : '')}>

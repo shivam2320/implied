@@ -8,6 +8,7 @@ coverage/
 .prisma/
 *.test.*
 !test/dashboardContract.test.ts
+!test/scenarioLab.test.ts
 *.md
 !KAMAL.md
 !SHIP_NOTES.md
