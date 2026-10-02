@@ -13,13 +13,12 @@ export function renderSnapshotChips(s: any): string {
     const p = (s.probability_above_spot ?? 0.5) * 100;
     const move = s.spot > 0 ? ((s.crowd_implied_median / s.spot) - 1) * 100 : null;
     return (
-      `<span class="chip"><span class="provenance derived">derived</span>P(finish &gt; spot): <b class="mono">${num(p, 1)}%</b></span>` +
+      `<span class="chip">P(finish &gt; spot): <b class="mono">${num(p, 1)}%</b></span>` +
       `<span class="chip">Crowd median: <b class="mono ${cls(move)}">${usd(s.crowd_implied_median)} · ${move == null ? '—' : (move >= 0 ? '+' : '') + num(move, 2) + '%'}</b></span>` +
-      `<span class="chip"><span class="provenance observed">observed</span>Spot: <b class="mono">${usd(s.spot)}</b></span>` +
-      `<span class="chip muted"><span class="provenance fitted">fitted</span>${escapeHtml(s.bucket)} · ${s.quality?.market_count ?? 0} markets · ${escapeHtml(s.model_version)}</span>`
+      `<span class="chip">Spot: <b class="mono">${usd(s.spot)}</b></span>`
     );
   }
-  return '<span class="chip muted">canonical exact-settlement distribution unavailable</span>';
+  return '<span class="chip muted">No settlement data available</span>';
 }
 
 export function renderSnapshotStats(s: any): string {
@@ -33,11 +32,10 @@ export function renderSnapshotStats(s: any): string {
       stat('P(finish > spot)', num(p, 1) + '%', `${escapeHtml(s.bucket)} terminal distribution`, pColor) +
       stat('50% expected range', `${usd(s.expected_range_50?.low)}–${usd(s.expected_range_50?.high)}`, 'P25–P75') +
       stat('90% expected range', `${usd(s.expected_range_90?.low)}–${usd(s.expected_range_90?.high)}`, 'P05–P95') +
-      stat('Implied dispersion', s.annualized_dispersion == null ? '—' : num(s.annualized_dispersion * 100, 1) + '%', 'annualized crowd width', 'purple') +
-      stat('Fit diagnostics', `RMSE ${num(s.quality?.fit_rmse, 3)}`, `${s.quality?.market_count ?? 0} fitted markets · inspect residuals`)
+      stat('Implied dispersion', s.annualized_dispersion == null ? '—' : num(s.annualized_dispersion * 100, 1) + '%', 'annualized crowd width', 'purple')
     );
   }
-  return stat('Canonical distribution', 'Unavailable', 'No quality-gated exact-settlement fit is currently available');
+  return stat('Market outlook', 'Unavailable', 'No settlement data is currently available');
 }
 
 function holderOutcomeSide(h: any, label: string) {
@@ -54,27 +52,6 @@ function holderOutcomeSide(h: any, label: string) {
   if (/\b(above|over|greater-than|at-least)\b/.test(question)) return { name: yes ? 'Above' : 'Below', tone: yes ? 'up' : 'down' };
   if (/\b(hit|reach|touch)\b/.test(question)) return { name: yes ? 'Hit' : 'Not hit', tone: yes ? 'up' : 'down' };
   return { name: yes ? 'Yes' : 'No', tone: yes ? 'up' : 'down' };
-}
-
-export function renderOverviewNarrative(s: any, shift: any, tail: any): string {
-  if (!s) return '<div class="empty">No quality-gated exact-settlement distribution is currently available</div>';
-  const settlement = s.expires_at ? new Date(s.expires_at).toLocaleString() : hz(s.bucket);
-  const medianMove = s.spot > 0 ? (s.crowd_implied_median / s.spot - 1) * 100 : null;
-  const probabilityAbove = s.probability_above_spot == null ? null : s.probability_above_spot * 100;
-  const windows = shift?.windows || {};
-  const change = ['4h', '24h', '1h', '7d'].map((key) => windows[key]).find((window) => window?.status === 'available' && window.change_pct != null);
-  const tailRows = Array.isArray(tail?.thresholds) ? tail.thresholds : [];
-  const downside = tailRows.find((row: any) => Number(row.drop_pct) === 5) || tailRows[0];
-  const item = (label: string, copy: string, provenance: 'observed' | 'derived' | 'fitted') =>
-    `<div class="market-read-item"><span class="provenance ${provenance}">${provenance}</span><div><b>${label}</b><p>${copy}</p></div></div>`;
-  const rows = [
-    item('Crowd-implied median', `Polymarket's implied BTC median for ${settlement} is <strong>${usd(s.crowd_implied_median)}</strong>${medianMove == null ? '' : `, ${medianMove >= 0 ? '+' : ''}${num(medianMove, 2)}% versus the stored spot reference`}.`, 'fitted'),
-    item('Implied 90% range', `The fitted P05–P95 settlement range is <strong>${usd(s.expected_range_90?.low)}–${usd(s.expected_range_90?.high)}</strong>.`, 'fitted'),
-    probabilityAbove == null ? '' : item('Finish above spot', `The distribution prices a <strong>${num(probabilityAbove, 1)}%</strong> probability of finishing above the fit-time spot of ${usd(s.spot)}.`, 'fitted'),
-    change ? item('Distribution shift', `The fitted median moved <strong class="${cls(change.change_pct)}">${change.change_pct >= 0 ? '+' : ''}${num(change.change_pct, 2)}%</strong> over ${change.window}, using the baseline observed ${new Date(change.baseline_at).toLocaleString()}.`, 'derived') : '',
-    downside ? item('Downside tail', `The distribution prices a <strong>${num(downside.probability_finish_below * 100, 1)}%</strong> probability of finishing below spot minus ${num(downside.drop_pct, 0)}%.`, 'fitted') : '',
-  ].filter(Boolean).join('');
-  return rows || '<div class="empty">No descriptive summary is available</div>';
 }
 
 export function renderHolderSummary(h: any): string {
@@ -537,18 +514,17 @@ export function renderTail(t: any): string {
     <div class="val mono">${num(l.probability_finish_below * 100, 1)}%</div></div>`).join('');
   const q = t.quantile_loss || {}, es = t.expected_shortfall || {}, bal = t.tail_balance_10pct || {};
   const metric = (label: string, value: any, detail: string) => `<div class="card"><div class="k">${label}</div><div class="v mono">${value == null ? '—' : `${value >= 0 ? '+' : ''}${num(value, 1)}%`}</div><div class="s">${detail}</div></div>`;
-  return `<div><span class="provenance fitted">canonical</span><span class="sticker">settles ${t.expires_at ? new Date(t.expires_at).toLocaleString() : '—'} · ${escapeHtml(t.model_version)}</span></div>
-    <div style="margin-top:8px">${rows}</div>
+  return `<div>${rows}</div>
     <div class="metric-grid compact-grid" style="margin-top:10px">${metric('5% quantile loss', q.p05_return_pct, `P5 price ${usd(q.p05_price)}`)}${metric('ES 5%', es.p05_return_pct, `mean price in worst 5% ${usd(es.p05_mean_price)}`)}
       <div class="card"><div class="k">10% tail balance</div><div class="v mono">${bal.downside_to_upside_ratio == null ? '—' : num(bal.downside_to_upside_ratio, 2) + '×'}</div><div class="s">P(−10%) / P(+10%)</div></div></div>
-    <div class="sticker" style="margin-top:6px">Terminal CDF measurements only. No composite risk score or trading recommendation.</div>`;
+    `;
 }
 
 export function renderCanonicalLevels(levels: any[]): string {
   if (!Array.isArray(levels) || !levels.length) return EMPTY;
   const row = (l: any, tag: string, basis: string) => `<div class="scalerow"><div class="lbl ${l.strength === 'decent' ? 'muted' : basis === 'barrier' ? 'gold' : tag.includes('LOWER') ? 'green' : 'red'}" style="width:auto;min-width:110px">${tag}</div>
     <div class="val mono" style="width:auto;flex:1;text-align:left">${usd(l.price)}</div>
-    <div class="sticker" style="width:auto"><span class="provenance ${basis === 'barrier' ? 'observed' : 'derived'}">${basis}</span>${hz(l.strength)} · ${num(l.certainty * 100, 1)}%</div></div>`;
+    <div class="sticker" style="width:auto">${basis === 'barrier' ? 'Touch' : 'Finish'} · ${hz(l.strength)} · ${num(l.certainty * 100, 1)}%</div></div>`;
   return levels.map((w: any) => {
     const rows = [
       ...(w.support || []).map((l: any) => row(l, 'FINISH ABOVE', 'terminal')),
@@ -559,7 +535,7 @@ export function renderCanonicalLevels(levels: any[]): string {
     if (!rows) return '';
     const expiry = w.expiry_date ? new Date(w.expiry_date).toLocaleString() : 'unknown settlement';
     return `<div style="margin-bottom:12px"><div class="muted" style="font-size:11px;margin-bottom:4px">${hz(w.bucket)} <span class="sticker">settles ${expiry}</span></div>${rows}</div>`;
-  }).join('') + `<div class="sticker"><span class="provenance derived">canonical</span>Terminal settlement and path-barrier events are separate. Certainty describes the named event, not a trading level.</div>`;
+  }).join('');
 }
 
 export function renderFlow(f: any): string {
@@ -605,8 +581,7 @@ export function renderMarketDisagreements(v2: any, shift: any, holders: any): st
     <td style="text-align:left" class="mono" title="${escapeHtml(x.marketId)}">${escapeHtml(String(x.marketId).slice(0, 14))}…</td>
     <td class="mono">${num(x.modelP * 100, 1)}%</td><td class="mono">${num(x.marketP * 100, 1)}%</td>
     <td class="mono ${cls(x.residual)}">${x.residual >= 0 ? '+' : ''}${num(x.residual * 100, 1)}pp</td><td class="mono">${num(x.weight, 2)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No fitted-versus-market residuals above the configured threshold</div>';
-  return `<div class="metric-grid">${cards}</div><div class="sticker" style="margin:14px 0 6px"><span class="provenance fitted">fitted</span>MODEL–MARKET RESIDUALS</div>${table}
-    <div class="sticker muted" style="margin-top:8px">These measurements identify differences between inputs; they do not prescribe how the differences will close.</div>`;
+  return `<div class="metric-grid">${cards}</div><div class="section-label" style="margin:14px 0 6px">MODEL–MARKET RESIDUALS</div>${table}`;
 }
 
 export function renderFeaturedMetrics(ad: any): string {
@@ -622,24 +597,22 @@ export function renderFeaturedMetrics(ad: any): string {
       return num(m.value);
     };
     return apiItems.map((m: any) => {
-      const provenance = ['observed', 'derived', 'fitted'].includes(m.provenance) ? m.provenance : 'derived';
       return `<div class="feature-row">
-      <span class="provenance ${provenance}">${escapeHtml(m.provenance)}</span>
       <div class="feature-copy"><b>${escapeHtml(m.label)}</b><span>${escapeHtml(m.methodology)}${m.window ? ` · ${escapeHtml(m.window)}` : ''}${m.status !== 'available' ? ` · ${escapeHtml(String(m.status).replace('_', ' '))}` : ''}</span></div>
       <strong class="mono">${showValue(m)}</strong></div>`;
-    }).join('') +
-      '<div class="sticker muted" style="margin-top:8px">Featured by magnitude and availability only. The API explicitly returns recommendation: null.</div>';
+    }).join('');
   }
   return '<div class="empty">No canonical selected-settlement featured metrics are available</div>';
 }
 
 export function renderSurprises(rows: any[]): string {
-  if (!rows || !rows.length) return '<div class="empty">Awaiting 24h history</div>';
+  if (!rows || !rows.length) return '<div class="empty">Awaiting 48h history</div>';
   const body = rows.map((r) => `<tr><td style="text-align:left;white-space:normal;max-width:300px">${escapeHtml(r.title)}</td>
     <td>${escapeHtml(r.asset || '—')}</td><td class="mono">${num(r.probability * 100, 0)}%</td>
     <td class="mono ${cls(r.change24h)}">${r.change24h == null ? '—' : (r.change24h >= 0 ? '+' : '') + num(r.change24h * 100, 1) + 'pt'}</td>
+    <td class="mono ${cls(r.priorChange24h)}">${r.priorChange24h == null ? '—' : (r.priorChange24h >= 0 ? '+' : '') + num(r.priorChange24h * 100, 1) + 'pt'}</td>
     <td class="mono ${cls(r.surprise)}">${r.surprise == null ? '—' : (r.surprise >= 0 ? '+' : '') + num(r.surprise * 100, 1) + 'pt'}</td></tr>`).join('');
-  return `<table><tr><th>Market</th><th>Asset</th><th>Prob</th><th>24h Δ</th><th>Surprise</th></tr><tbody>${body}</tbody></table>`;
+  return `<table><tr><th>Market</th><th>Asset</th><th>Prob</th><th>Latest 24h</th><th>Previous 24h</th><th>Change vs previous</th></tr><tbody>${body}</tbody></table>`;
 }
 
 export function renderNarratives(rows: any[]): string {

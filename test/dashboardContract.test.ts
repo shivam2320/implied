@@ -306,27 +306,52 @@ test('BTC launch dashboard does not request cross-asset measurements', () => {
   assert.equal(source.includes("v: 'cross'"), false);
 });
 
-test('dashboard navigation has one owner per measurement domain and persistent fit context', () => {
+test('dashboard navigation has one owner per measurement domain and persistent settlement context', () => {
   const source = readFileSync(new URL('../dashboard/components/Dashboard.tsx', import.meta.url), 'utf8');
   for (const view of [
     "v: 'overview'", "v: 'surface'", "v: 'ladder'", "v: 'repricing'", "v: 'holders'", "v: 'quality'",
   ]) {
     assert.equal(source.includes(view), true, view);
   }
-  assert.equal(source.includes('LABS'), true);
+  for (const hierarchy of ['const LABS:', 'SUBSECTIONS', 'pickSubsection', 'nav-subnav', 'nav-subitem', 'navitem-expand', 'aria-expanded={openNav === item.v}', 'aria-expanded={labsOpen}', "params.set('section', nextSection)"]) {
+    assert.equal(source.includes(hierarchy), true, hierarchy);
+  }
+  for (const subsection of ['surface-probability', 'surface-distribution', 'surface-term', 'surface-diagnostics', 'surface-levels']) {
+    assert.equal(source.includes(subsection), true, subsection);
+  }
+  for (const mistakenGroup of ["label: 'Market'", "label: 'Analysis'", "label: 'System'", 'openGroup', 'groupForView']) {
+    assert.equal(source.includes(mistakenGroup), false, mistakenGroup);
+  }
+  assert.equal(source.includes("subsection === 'surface-levels'"), true);
   assert.equal(source.includes('coming-soon'), true);
   assert.equal(source.includes("setAsset('BTC')"), true);
   for (const legacyView of ["view === 'volatility'", "view === 'positioning'", "view === 'smart'", "view === 'assets'", "view === 'divergences'"]) {
     assert.equal(source.includes(legacyView), false, legacyView);
   }
-  for (const context of ['className="context-bar"', 'Exact settlement', 'Fit observed', 'Canonical fit', 'model_version']) {
+  for (const context of ['className="context-bar"', '<span>Settlement</span>', 'series_options']) {
     assert.equal(source.includes(context), true, context);
+  }
+  for (const removedClutter of ['live updates', '<span>Fit observed</span>', '<span>Model</span>', '<span>Canonical fit</span>', 'Metric provenance']) {
+    assert.equal(source.includes(removedClutter), false, removedClutter);
   }
   assert.equal((source.match(/renderHolders\(ad\.holders\)/g) || []).length, 1);
   assert.equal((source.match(/renderHolderSummary\(ad\.holders\)/g) || []).length, 1);
   assert.equal(source.includes("params.set('view', nextView)"), true);
   assert.equal(source.includes("params.set('series', nextSeries)"), true);
   assert.equal(source.includes('snapshot={ad.distribution}'), true);
+});
+
+test('complex dashboard metrics open a shared explanatory drawer', () => {
+  const dashboard = readFileSync(new URL('../dashboard/components/Dashboard.tsx', import.meta.url), 'utf8');
+  const drawer = readFileSync(new URL('../dashboard/components/MetricHelp.tsx', import.meta.url), 'utf8');
+  const glossary = readFileSync(new URL('../dashboard/lib/metricHelp.ts', import.meta.url), 'utf8');
+  const styles = readFileSync(new URL('../dashboard/app/globals.css', import.meta.url), 'utf8');
+  for (const invariant of ['decorateMetricHelpHtml', '<MetricHelpDrawer />']) assert.equal(dashboard.includes(invariant), true, invariant);
+  for (const invariant of ['What is it?', 'How to read it', 'How it can be used', 'data-metric-help', 'metric-help-drawer', "role=\"complementary\"", 'metric-help-open', 'metric-help-source']) assert.equal(drawer.includes(invariant), true, invariant);
+  for (const invariant of ['.metric-help-open .content{margin-right:440px', '.metric-help-source{', '.metric-help-scrim{display:none}']) assert.equal(styles.includes(invariant), true, invariant);
+  for (const invariant of ['Crowd-implied median', 'Implied dispersion', 'Market–model residual', 'Belief flow', 'Expected shortfall at 5%', 'Chance of positive P&L']) assert.equal(glossary.includes(invariant), true, invariant);
+  assert.equal(glossary.includes('replace(/(<div class="k">)'), true);
+  assert.equal(glossary.includes('replace(/(<th'), true);
 });
 
 test('launch dashboard implements the remaining auditable product surfaces', () => {
@@ -339,7 +364,7 @@ test('launch dashboard implements the remaining auditable product surfaces', () 
   for (const invariant of ['Custom BTC threshold', 'Raw terminal quotes', "['1h', 1]", "['4h', 4]", "['24h', 24]", "market.structure?.basis === 'terminal'"]) assert.equal(surface.includes(invariant), true, invariant);
   for (const invariant of ['sigma_ref_sqrt_tau', '1σ downside P', 'Math.exp(-referenceWidth)', "'<0.1%'"]) assert.equal(curve.includes(invariant), true, invariant);
   for (const invariant of ["'terminal'", "'barrier'", 'contract-drawer', 'selected_fit_input', 'fittedTerminalBelow', 'Full rule text is unavailable']) assert.equal(ladder.includes(invariant), true, invariant);
-  for (const invariant of ['Strike / Settlement Heatmap', 'actual baseline timestamps', 'needs an earlier snapshot', "'1h'", "'4h'", "'24h'", "'7d'"]) assert.equal(repricing.includes(invariant), true, invariant);
+  for (const invariant of ['Strike / Settlement Heatmap', 'activeSummary.baseline.observed_at', 'needs an earlier snapshot', "'1h'", "'4h'", "'24h'", "'7d'"]) assert.equal(repricing.includes(invariant), true, invariant);
   for (const invariant of ['renderCurrentAvailability', 'renderInputAudit', 'Methodology &amp; Limitations', 'selectedWindow={timeWindow}']) assert.equal(dashboard.includes(invariant), true, invariant);
   for (const invariant of ["label: 'Whale'", "label: 'Dolphin'", "label: 'Shrimp'", 'smart score', 'historical wallet quantities', 'Holder-derived measurements withheld', 'rejection_reasons']) assert.equal(panels.includes(invariant), true, invariant);
 });

@@ -367,6 +367,7 @@ export function getTopSurprises(opts: { asset?: string; limit: number }) {
       probability: r.probability,
       surprise: r.surprise,
       change24h: r.change24h,
+      priorChange24h: r.priorChange24h,
       volumeUsd: r.volumeUsd,
     }));
     return { data: rows.slice(0, opts.limit), meta: { total: rows.length, limit: opts.limit } };

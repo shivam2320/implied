@@ -27,8 +27,7 @@ export default function DistributionHistoryChart({ history }: { history: any }) 
     else out.push(row);
     return out;
   }, []), [source]);
-  const seriesControl = histories.length ? <div className="chart-toolbar">
-    <span><span className="provenance fitted">exact series</span> Historical observations never cross model versions.</span>
+  const seriesControl = histories.length ? <div className="chart-toolbar history-series-control">
     <select className="series-select" value={activeSeries} onChange={(e) => setSeriesPick(e.target.value)} aria-label="Distribution history settlement series">
       {histories.map((s) => <option key={s.series_id} value={s.series_id}>{s.expires_at ? new Date(s.expires_at).toLocaleString() : 'Unknown settlement'} · {s.bucket} · {s.points?.length ?? 0} snapshots</option>)}
     </select>

@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { num, usd } from '@/lib/format';
+import { MetricHelpButton } from './MetricHelp';
 import {
   contractProbability,
   isMixtureParams,
@@ -256,10 +257,9 @@ export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
     setPositions([]);
   };
 
-  if (!hasDistribution) return <div className="scenario-empty"><strong>Scenario Lab unavailable</strong><span>A quality-gated exact-settlement distribution is required.</span></div>;
+  if (!hasDistribution) return <div className="scenario-empty"><strong>Scenario Lab unavailable</strong><span>Not enough market data is available for this settlement.</span></div>;
   if (!eligible.length) return <div className="scenario-empty"><strong>No executable terminal contracts</strong><span>This settlement has no supported contract with a current two-sided CLOB quote. Barrier and session-direction markets are intentionally excluded.</span></div>;
 
-  const fitTime = snapshot?.observed_at ? new Date(snapshot.observed_at).toLocaleString() : 'timestamp unavailable';
   const settlement = snapshot?.expires_at ? new Date(snapshot.expires_at).toLocaleString() : 'settlement unavailable';
   const scenarioMedian = scenario ? mixtureQuantile(0.5, scenario) : median;
   const widthLabel = width === 1 ? 'Current' : width < 1 ? `${Math.round((1 - width) * 100)}% tighter` : `${Math.round((width - 1) * 100)}% wider`;
@@ -271,13 +271,12 @@ export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
   return (
     <div className="scenario-lab">
       <div className="scenario-notice">
-        <div><span className="provenance fitted">experimental</span><strong>Explore “what if?” outcomes</strong></div>
+        <div><strong>Explore “what if?” outcomes</strong></div>
         <p>Change your BTC settlement view, add a binary contract, and see the possible cost and payoff. This is a simulation: no money is deposited and no order is placed.</p>
       </div>
 
       <div className="scenario-meta">
         <span><b>{asset}</b> settles {settlement}</span>
-        <span>fit observed {fitTime}</span>
         <button className="scenario-reset" type="button" onClick={reset}>Reset scenario</button>
       </div>
 
@@ -285,12 +284,12 @@ export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
         <section className="scenario-controls" aria-label="Scenario controls">
           <div className="scenario-section-heading"><span>01</span><div><strong>Set your BTC scenario</strong><small>Choose the center and spread of possible settlement prices</small></div></div>
           <label className="scenario-control">
-            <div><span>Scenario median—not an exact price</span><output className={medianShift > 0 ? 'positive' : medianShift < 0 ? 'negative' : ''}>{usd(scenarioMedian)}</output></div>
+            <div><span>Scenario median—not an exact price <MetricHelpButton metric="median" /></span><output className={medianShift > 0 ? 'positive' : medianShift < 0 ? 'negative' : ''}>{usd(scenarioMedian)}</output></div>
             <input type="range" min="-10" max="10" step="0.25" value={medianShift} onChange={(event) => setMedianShift(Number(event.target.value))} />
             <div className="scenario-scale"><span>{usd(median * 0.9)}</span><span>Current {usd(median)}</span><span>{usd(median * 1.1)}</span></div>
           </label>
           <label className="scenario-control">
-            <div><span>Uncertainty around that price</span><output>{widthLabel}</output></div>
+            <div><span>Uncertainty around that price <MetricHelpButton metric="dispersion" /></span><output>{widthLabel}</output></div>
             <input type="range" min="0.5" max="1.75" step="0.05" value={width} onChange={(event) => setWidth(Number(event.target.value))} />
             <div className="scenario-scale"><span>More concentrated</span><span>Current</span><span>More spread out</span></div>
           </label>
@@ -328,10 +327,10 @@ export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
       </div>
 
       <div className="scenario-summary">
-        <div><span>Simulation cost</span><strong>{summary ? exactCost(summary.netCost) : '$0.00'}</strong><small>{rows.length ? `${num(totalContracts, 2)} ${totalContracts === 1 ? 'contract' : 'contracts'} · no money deposited` : 'no money deposited'}</small></div>
-        <div><span>Scenario-weighted payout</span><strong>{rows.length ? `$${expectedPayout.toFixed(2)}` : '—'}</strong><small>probability-weighted settlement payout</small></div>
-        <div><span>Expected profit / loss</span><strong className={(summary?.expectedPnl ?? 0) > 0 ? 'positive' : (summary?.expectedPnl ?? 0) < 0 ? 'negative' : ''}>{rows.length && summary ? signedMoney(summary.expectedPnl) : '—'}</strong><small>scenario payout minus your cost</small></div>
-        <div><span>Chance of positive P&amp;L</span><strong>{summary && rows.length ? `${num(summary.profitProbability * 100, 1)}%` : '—'}</strong><small>frequency only—not profit size</small></div>
+        <div><span>Simulation cost <MetricHelpButton metric="scenarioCost" /></span><strong>{summary ? exactCost(summary.netCost) : '$0.00'}</strong><small>{rows.length ? `${num(totalContracts, 2)} ${totalContracts === 1 ? 'contract' : 'contracts'} · no money deposited` : 'no money deposited'}</small></div>
+        <div><span>Scenario-weighted payout <MetricHelpButton metric="scenarioPayout" /></span><strong>{rows.length ? `$${expectedPayout.toFixed(2)}` : '—'}</strong><small>probability-weighted settlement payout</small></div>
+        <div><span>Expected profit / loss <MetricHelpButton metric="expectedPnl" /></span><strong className={(summary?.expectedPnl ?? 0) > 0 ? 'positive' : (summary?.expectedPnl ?? 0) < 0 ? 'negative' : ''}>{rows.length && summary ? signedMoney(summary.expectedPnl) : '—'}</strong><small>scenario payout minus your cost</small></div>
+        <div><span>Chance of positive P&amp;L <MetricHelpButton metric="profitProbability" /></span><strong>{summary && rows.length ? `${num(summary.profitProbability * 100, 1)}%` : '—'}</strong><small>frequency only—not profit size</small></div>
       </div>
 
       {rows.length && summary ? <section className="scenario-settlement-breakdown">

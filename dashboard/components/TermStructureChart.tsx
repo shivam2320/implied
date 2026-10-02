@@ -41,6 +41,6 @@ export default function TermStructureChart({ term, spot }: { term: any; spot?: n
       <path d={median} fill="none" stroke="var(--teal)" strokeWidth="2" />
       {rows.map((r, i) => <g key={r.series_id || `${r.bucket}:${r.expires_at}`}><circle cx={x(i)} cy={y(r.median)} r="3" fill="var(--teal)" /><text x={x(i)} y={H - 23} fill="var(--text)" fontSize="9" textAnchor="middle">{r.expires_at ? new Date(r.expires_at).toLocaleDateString([], { month: 'short', day: 'numeric' }) : r.bucket}</text><text x={x(i)} y={H - 9} fill="var(--muted)" fontSize="8" textAnchor="middle">{num((r.probability_above_spot ?? 0) * 100, 0)}% &gt; spot · {r.market_count ?? 0}m</text></g>)}
     </svg>
-    <div className="chart-legend"><span className="provenance fitted">exact series</span><span><i style={{ background: 'var(--teal)', opacity: .2 }} />50% range</span><span><i style={{ background: 'var(--teal)', opacity: .08 }} />90% range</span><span className="teal-line">— median</span></div>
+    <div className="chart-legend"><span><i style={{ background: 'var(--teal)', opacity: .2 }} />50% range</span><span><i style={{ background: 'var(--teal)', opacity: .08 }} />90% range</span><span className="teal-line">— median</span></div>
   </>;
 }

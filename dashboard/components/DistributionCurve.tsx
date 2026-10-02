@@ -1,6 +1,7 @@
 'use client';
 import { useMemo, useRef, useState } from 'react';
 import { usd, num } from '@/lib/format';
+import { MetricHelpButton } from './MetricHelp';
 
 // The HERO — the fitted two-regime log-normal mixture as a quant instrument.
 // Every marker and % is read off THIS fitted object (PDF + CDF client-side), so the
@@ -70,16 +71,6 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
   const levelsMatch = v2?.headline?.series_id === out?.series_id && v2?.ts === out?.ts;
   const lvl = levelsMatch ? levels.find((l) => l.bucket === out?.bucket) : null;
   const dist = out?.distribution || null;
-  const settlement = out?.expires_at ? new Date(out.expires_at) : null;
-  const settlementLabel = settlement ? settlement.toLocaleString([], { month: 'short', day: 'numeric', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'unknown settlement';
-  const inputQuotes = out?.input_provenance?.constraints?.map((constraint) => constraint.quote_observed_at).filter((value): value is string => !!value) ?? [];
-  const quoteTimes = inputQuotes.map((value) => new Date(value).getTime()).filter(Number.isFinite);
-  const quoteRange = quoteTimes.length
-    ? `${new Date(Math.min(...quoteTimes)).toLocaleTimeString()}–${new Date(Math.max(...quoteTimes)).toLocaleTimeString()}`
-    : 'quote timestamps unavailable';
-  const fitObservedAt = out?.ts || out?.input_provenance?.observed_at || v2?.ts || null;
-  const spotProvenance = snapshot?.provenance?.spot_reference ?? v2?.spot_provenance;
-
   const svgRef = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<{ price: number; dens: number; surv: number } | null>(null);
 
@@ -161,39 +152,33 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
   const dim = (out?.conviction ?? 1) < 0.4;
   const medPct = dist && spot ? (dist.median / spot - 1) * 100 : null;
 
-  const Cell = ({ k, v, c = 'var(--text)' }: { k: string; v: string; c?: string }) => (
+  const Cell = ({ k, v, c = 'var(--text)', help }: { k: string; v: string; c?: string; help?: string }) => (
     <div className="distribution-kpi">
-      <div style={{ fontSize: 9.5, letterSpacing: 0.7, textTransform: 'uppercase', color: 'var(--muted)' }}>{k}</div>
+      <div style={{ fontSize: 9.5, letterSpacing: 0.7, textTransform: 'uppercase', color: 'var(--muted)' }}>{k}{help ? <MetricHelpButton metric={help} /> : null}</div>
       <div className="mono" style={{ fontSize: 14, fontWeight: 700, color: c, fontVariantNumeric: 'tabular-nums', marginTop: 1 }}>{v}</div>
     </div>
   );
 
   return (
     <div style={{ opacity: dim ? 0.55 : 1, transition: 'opacity .2s' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-        <span className="provenance fitted">exact series</span>
-        <span className="series-select">{settlementLabel} · {out?.bucket} · {out?.n_markets ?? 0} markets</span>
+      <div className="distribution-context">
+        <span>{out?.n_markets ?? 0} markets</span>
         {dim ? <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--gold)', border: '1px solid var(--gold)', borderRadius: 20, padding: '2px 9px' }}>LOW CONFIDENCE</span> : null}
-        <div className="sticker mono" style={{ marginLeft: 'auto' }}>settles {settlementLabel} · {out?.bucket} · μσλ</div>
-      </div>
-      <div className="chain-series-note" style={{ marginBottom: 10 }}>
-        <span className="provenance fitted">fitted snapshot</span> {fitObservedAt ? new Date(fitObservedAt).toLocaleString() : 'timestamp unavailable'} · {out?.input_provenance?.constraint_count ?? out?.n_markets ?? 0} persisted CLOB constraints · input quotes {quoteRange}
-        {' '}<span className="provenance observed">spot</span> {spotProvenance?.source || 'source unavailable'}{spotProvenance?.observed_at ? ` at ${new Date(spotProvenance.observed_at).toLocaleString()}` : ''}
-        {' '}<span className="provenance derived">model</span> {out?.distribution?.model_version || 'version unavailable'} · {out?.fit_diagnostics?.modelFamily || out?.distribution?.model_family || 'family unavailable'}
       </div>
 
       {!g || !dist ? (
-        <div className="empty" style={{ height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>No exact-settlement distribution has at least five usable constraints yet</div>
+        <div className="empty" style={{ height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Not enough market data to show this distribution yet</div>
       ) : (
         <>
           {/* Drift is labelled in σ; downside probability uses a horizon-scaled reference-volatility threshold. */}
           <div className="distribution-kpis">
             <Cell k="Spot" v={usd(spot)} />
-            <Cell k="Median" v={`${usd(dist.median)} ${medPct! >= 0 ? '+' : ''}${num(medPct, 2)}%`} c="var(--teal)" />
-            <Cell k="P(> spot)" v={`${num(g.pAbove * 100, 1)}%`} c={g.pAbove >= 0.5 ? 'var(--green)' : 'var(--red)'} />
-            <Cell k="Drift" v={`${(out?.drift ?? 0) >= 0 ? '+' : ''}${num(out?.drift, 2)}σ`} c={(out?.drift ?? 0) > 0 ? 'var(--green)' : (out?.drift ?? 0) < 0 ? 'var(--red)' : 'var(--muted)'} />
+            <Cell k="Median" help="median" v={`${usd(dist.median)} ${medPct! >= 0 ? '+' : ''}${num(medPct, 2)}%`} c="var(--teal)" />
+            <Cell k="P(> spot)" help="finishAboveSpot" v={`${num(g.pAbove * 100, 1)}%`} c={g.pAbove >= 0.5 ? 'var(--green)' : 'var(--red)'} />
+            <Cell k="Drift" help="drift" v={`${(out?.drift ?? 0) >= 0 ? '+' : ''}${num(out?.drift, 2)}σ`} c={(out?.drift ?? 0) > 0 ? 'var(--green)' : (out?.drift ?? 0) < 0 ? 'var(--red)' : 'var(--muted)'} />
             <Cell
               k={g.downsideMovePct == null ? '1σ downside P' : `1σ downside P (<-${num(g.downsideMovePct, 1)}%)`}
+              help="downsideProbability"
               v={g.downsideP == null ? '—' : g.downsideP > 0 && g.downsideP < 0.001 ? '<0.1%' : `${num(g.downsideP * 100, 1)}%`}
               c={(g.downsideP ?? 0) > 0.1 ? 'var(--red)' : 'var(--muted)'}
             />

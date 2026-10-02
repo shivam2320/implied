@@ -67,7 +67,7 @@ export default function ProbabilitySurface({ snapshot, history, markets }: { sna
     .map((market) => ({ market, strike: Number(market.structure.strike), probability: terminalProbability(market) }))
     .filter((row) => row.probability != null), [markets]);
 
-  if (!range || !curves.length) return <div className="empty chart-empty">No quality-gated exact-settlement probability surface is available</div>;
+  if (!range || !curves.length) return <div className="empty chart-empty">Not enough market data to show the probability surface yet</div>;
   const sx = (value: number) => L + ((value - range.lo) / (range.hi - range.lo)) * (W - L - R);
   const sy = (value: number) => T + (1 - value) * (H - T - B);
   const path = (curve: Curve) => Array.from({ length: 181 }, (_, index) => {
@@ -81,7 +81,7 @@ export default function ProbabilitySurface({ snapshot, history, markets }: { sna
   return <div>
     <div className="surface-controls">
       <label className="threshold-query"><span>Custom BTC threshold</span><input inputMode="decimal" value={threshold} onChange={(event) => setThreshold(event.target.value)} placeholder={Number.isFinite(spot) ? String(Math.round(spot)) : 'BTC price'} /></label>
-      <div className="threshold-result"><span className="provenance fitted">fitted</span>{queryProbability == null ? 'Enter a positive threshold' : <><b>{num(queryProbability * 100, 1)}%</b> probability of finishing above {usd(query)}</>}</div>
+      <div className="threshold-result">{queryProbability == null ? 'Enter a positive threshold' : <><b>{num(queryProbability * 100, 1)}%</b> probability of finishing above {usd(query)}</>}</div>
       <label className="toggle-control"><input type="checkbox" checked={showRaw} onChange={(event) => setShowRaw(event.target.checked)} /> Raw terminal quotes</label>
     </div>
     <div className="surface-lookbacks" aria-label="Historical curve overlays">

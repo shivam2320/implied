@@ -2,8 +2,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ASSETS, hz, num, sigClass } from '@/lib/format';
 import { api, tryApi, ENV_API_KEY } from '@/lib/api';
+import { decorateMetricHelpHtml } from '@/lib/metricHelp';
 import * as P from '@/lib/panels';
 import dynamic from 'next/dynamic';
+import MetricHelpDrawer from './MetricHelp';
 const LevelsHeatmap = dynamic(() => import('./LevelsHeatmap'), { ssr: false });
 const DistributionCurve = dynamic(() => import('./DistributionCurve'), { ssr: false });
 const TermStructureChart = dynamic(() => import('./TermStructureChart'), { ssr: false });
@@ -14,16 +16,14 @@ const RepricingWorkspace = dynamic(() => import('./RepricingWorkspace'), { ssr: 
 const ScenarioLab = dynamic(() => import('./ScenarioLab'), { ssr: false });
 
 type NavItem = { v: string; label: string; ic: string; badge?: string };
-type Group = { group: string; items: NavItem[] };
-const NAV: Group[] = [
-  { group: 'DASHBOARD', items: [
-    { v: 'overview', label: 'Overview', ic: '◎' },
-    { v: 'surface', label: 'Probability Surface', ic: '⌁' },
-    { v: 'ladder', label: 'Market Ladder', ic: '☷' },
-    { v: 'repricing', label: 'Repricing', ic: '⇄' },
-    { v: 'holders', label: 'Holder Positioning', ic: '◆' },
-    { v: 'quality', label: 'Data Quality', ic: '✓' },
-  ] },
+type Subsection = { id: string; label: string };
+const NAV: NavItem[] = [
+  { v: 'overview', label: 'Overview', ic: '◎' },
+  { v: 'surface', label: 'Probability Surface', ic: '⌁' },
+  { v: 'ladder', label: 'Market Ladder', ic: '☷' },
+  { v: 'repricing', label: 'Repricing', ic: '⇄' },
+  { v: 'holders', label: 'Holder Positioning', ic: '◆' },
+  { v: 'quality', label: 'Data Quality', ic: '✓' },
 ];
 
 const LABS: NavItem[] = [
@@ -34,29 +34,57 @@ const LABS: NavItem[] = [
   { v: 'disagreements', label: 'Disagreements', ic: '⤬' },
 ];
 
-const VIEW_META: Record<string, { title: string; description: string; scope: string }> = {
-  overview: { title: 'Market Overview', description: 'A compact read of the selected Polymarket-implied terminal distribution.', scope: 'selected exact settlement' },
-  surface: { title: 'Probability Surface', description: 'The fitted BTC terminal-price distribution, its history, term structure, levels and tails.', scope: 'selected settlement + exact-series term structure' },
-  ladder: { title: 'Market Ladder', description: 'Raw contracts, executable quotes and fitted-input provenance kept distinct.', scope: 'selected exact settlement' },
-  repricing: { title: 'Repricing', description: 'How the selected distribution and the wider open BTC market universe are changing.', scope: 'selected settlement + all open BTC markets' },
-  holders: { title: 'Holder Positioning', description: 'Freshness-gated wallet-cohort allocation without claims of information advantage.', scope: 'holder-covered market at selected settlement' },
-  quality: { title: 'Data Quality', description: 'Freshness, coverage, identification and realized calibration diagnostics.', scope: 'quality and operations' },
-  featured: { title: 'Featured Metrics', description: 'Notable observed, derived and fitted measurements—never recommendations.', scope: 'selected exact settlement' },
-  scenario: { title: 'Scenario Lab', description: 'Build a BTC settlement scenario and see what binary contracts would cost and pay.', scope: 'selected exact settlement · simulated' },
-  disagreements: { title: 'Measurement Disagreements', description: 'Descriptive differences between quotes, fitted probabilities and holder cohorts.', scope: 'selected exact settlement' },
-  narratives: { title: 'Narratives', description: 'Theme-level aggregates across their own explicitly separate market universe.', scope: 'narrative market universe' },
-  live: { title: 'Live Measurements', description: 'Realtime market and distribution measurements with recommendations excluded.', scope: 'event stream' },
-  settings: { title: 'Settings', description: 'Local dashboard connection preferences.', scope: 'browser-local configuration' },
+const SUBSECTIONS: Record<string, Subsection[]> = {
+  overview: [
+    { id: 'overview-state', label: 'Market state' },
+    { id: 'overview-change', label: 'Change & positioning' },
+    { id: 'overview-reliability', label: 'Reliability' },
+    { id: 'overview-distribution', label: 'Current distribution' },
+  ],
+  surface: [
+    { id: 'surface-probability', label: 'Probability above price' },
+    { id: 'surface-distribution', label: 'Distribution' },
+    { id: 'surface-term', label: 'Term structure' },
+    { id: 'surface-diagnostics', label: 'Diagnostics' },
+    { id: 'surface-levels', label: 'Levels & tails' },
+  ],
+  repricing: [
+    { id: 'repricing-market', label: 'Market changes' },
+    { id: 'repricing-flow', label: 'Flow & trend changes' },
+  ],
+  quality: [
+    { id: 'quality-availability', label: 'Availability' },
+    { id: 'quality-fit', label: 'Fit diagnostics' },
+    { id: 'quality-inputs', label: 'Input audit' },
+    { id: 'quality-calibration', label: 'Calibration' },
+    { id: 'quality-transform', label: 'Probability transform' },
+    { id: 'quality-methodology', label: 'Methodology' },
+  ],
 };
 
-const VALID_VIEWS = new Set([...NAV.flatMap((group) => group.items.map((item) => item.v)), ...LABS.map((item) => item.v), 'settings']);
+const VIEW_META: Record<string, { title: string; description: string }> = {
+  overview: { title: 'Market Overview', description: 'The market-implied BTC settlement outlook at a glance.' },
+  surface: { title: 'Probability Surface', description: 'Explore the implied price distribution, ranges, levels and tails.' },
+  ladder: { title: 'Market Ladder', description: 'Compare market prices and model probabilities across BTC thresholds.' },
+  repricing: { title: 'Repricing', description: 'See how BTC market probabilities are changing.' },
+  holders: { title: 'Holder Positioning', description: 'See how covered wallet cohorts are positioned.' },
+  quality: { title: 'Data Quality', description: 'Inspect freshness, coverage and calibration.' },
+  featured: { title: 'Featured Metrics', description: 'The most notable BTC measurements right now.' },
+  scenario: { title: 'Scenario Lab', description: 'Test settlement scenarios and binary-contract payoffs.' },
+  disagreements: { title: 'Measurement Disagreements', description: 'Compare market prices, model probabilities and holder positioning.' },
+  narratives: { title: 'Narratives', description: 'Track themes across prediction markets.' },
+  live: { title: 'Live Measurements', description: 'A realtime feed of market and distribution changes.' },
+  settings: { title: 'Settings', description: 'Dashboard connection preferences.' },
+};
+
+const VALID_VIEWS = new Set([...NAV.map((item) => item.v), ...LABS.map((item) => item.v), 'settings']);
 const LEGACY_VIEW_MAP: Record<string, string> = {
   distribution: 'surface', levels: 'surface', sentiment: 'surface',
   chain: 'ladder', flow: 'repricing', health: 'quality', cross: 'overview',
 };
 
 const H = ({ html, className }: { html: string; className?: string }) => (
-  <div className={className} dangerouslySetInnerHTML={{ __html: html }} />
+  <div className={className} dangerouslySetInnerHTML={{ __html: decorateMetricHelpHtml(html) }} />
 );
 
 type Ev = { id: string; ts: string; event: string; who: string; extra: string };
@@ -81,13 +109,14 @@ export default function Dashboard() {
   const [updated, setUpdated] = useState('—');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<{ status?: number; message: string } | null>(null);
-  const [live, setLive] = useState(false);
   const [events, setEvents] = useState<Ev[]>([]);
   const [gd, setGd] = useState<any>({});
   const [ad, setAd] = useState<any>({});
   const [refreshTick, setRefreshTick] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
   const [labsOpen, setLabsOpen] = useState(false);
+  const [openNav, setOpenNav] = useState<string | null>('overview');
+  const [subsection, setSubsection] = useState('overview-state');
   const [timeWindow, setTimeWindow] = useState<'1h' | '4h' | '24h' | '7d'>('4h');
 
   // hydrate persisted prefs after mount (avoids SSR mismatch)
@@ -97,8 +126,14 @@ export default function Dashboard() {
     const requestedView = LEGACY_VIEW_MAP[requestedViewRaw] || requestedViewRaw;
     const requestedSeries = params.get('series') || '';
     const requestedWindow = params.get('window');
+    const requestedSection = params.get('section') || '';
+    const resolvedView = VALID_VIEWS.has(requestedView) ? requestedView : 'overview';
+    const availableSections = SUBSECTIONS[resolvedView] || [];
+    const resolvedSection = availableSections.some((item) => item.id === requestedSection) ? requestedSection : availableSections[0]?.id || '';
     setAsset('BTC');
-    setView(VALID_VIEWS.has(requestedView) ? requestedView : 'overview');
+    setView(resolvedView);
+    setSubsection(resolvedSection);
+    setOpenNav(availableSections.length ? resolvedView : null);
     setSeriesId(requestedSeries.startsWith('BTC:') ? requestedSeries : '');
     if (requestedWindow === '1h' || requestedWindow === '4h' || requestedWindow === '24h' || requestedWindow === '7d') setTimeWindow(requestedWindow);
     setLabsOpen(LABS.some((item) => item.v === requestedView));
@@ -157,7 +192,6 @@ export default function Dashboard() {
           termStructure: dashboardBundle?.term_structure ?? null,
           distributionHistory: dashboardBundle?.distribution_history ?? null,
           allMarkets: dashboardBundle?.raw_markets ?? [],
-          rawChainProvenance: dashboardBundle?.raw_chain_provenance ?? null,
           holders: dashboardBundle?.holder_snapshot ?? null,
           distributionShift: dashboardBundle?.distribution_shift ?? null,
           featuredMetrics: dashboardBundle?.featured_metrics ?? null,
@@ -196,7 +230,6 @@ export default function Dashboard() {
   // Realtime events are invalidation hints and a descriptive event tape. Metric
   // values always come from the canonical HTTP bundle above.
   useEffect(() => {
-    setLive(false);
     const url = process.env.NEXT_PUBLIC_WS_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/stream`;
     let ws: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | null = null;
@@ -220,13 +253,13 @@ export default function Dashboard() {
       try {
         ws = new WebSocket(url);
         ws.onopen = () => ws?.send(JSON.stringify({ action: 'subscribe', channels: STREAM_CHANNELS, assets: [asset] }));
-        ws.onclose = () => { ws = null; setLive(false); scheduleReconnect(); };
+        ws.onclose = () => { ws = null; scheduleReconnect(); };
         ws.onerror = () => ws?.close();
         ws.onmessage = (e) => {
           let m: any; try { m = JSON.parse(e.data); } catch { return; }
           if (m.event === 'welcome') return;
-          if (m.event === 'subscribed') { attempts = 0; setLive(true); return; }
-          if (m.event === 'error') { setLive(false); return; }
+          if (m.event === 'subscribed') { attempts = 0; return; }
+          if (m.event === 'error') return;
           if (m.version !== 1 || typeof m.id !== 'string' || !STREAM_CHANNELS.includes(m.event) || !remember(m.id)) return;
           const d = m.data || {};
           if (m.event === 'measurements.updated' && d.asset === asset) {
@@ -237,7 +270,7 @@ export default function Dashboard() {
           const extra = [d.probability != null ? num(d.probability * 100, 0) + '%' : '', d.delta != null ? 'Δ' + num(d.delta * 100, 1) + 'pt' : '', d.signal ? hz(d.signal) : d.to ? hz(d.to) : ''].filter(Boolean).join(' ');
           setEvents((prev) => [{ id: m.id, ts: m.ts, event: m.event, who, extra }, ...prev].slice(0, 80));
         };
-      } catch { setLive(false); scheduleReconnect(); }
+      } catch { scheduleReconnect(); }
     };
     const reconnectNow = () => {
       if (retry) { clearTimeout(retry); retry = null; }
@@ -256,17 +289,25 @@ export default function Dashboard() {
     };
   }, [asset]);
 
-  const syncLocation = (nextAsset: string, nextView: string, nextSeries: string, nextWindow = timeWindow) => {
+  const syncLocation = (nextAsset: string, nextView: string, nextSeries: string, nextWindow = timeWindow, nextSection = subsection) => {
     const params = new URLSearchParams();
     params.set('asset', nextAsset);
     params.set('view', nextView);
     if (nextSeries) params.set('series', nextSeries);
     if (nextView === 'repricing') params.set('window', nextWindow);
+    if (nextSection && SUBSECTIONS[nextView]?.some((item) => item.id === nextSection)) params.set('section', nextSection);
     history.replaceState(null, '', `?${params.toString()}`);
   };
   const pickView = (v: string) => {
+    const nextSection = SUBSECTIONS[v]?.[0]?.id || '';
     setView(v); setNavOpen(false); localStorage.setItem('imp_view', v);
-    syncLocation(asset, v, seriesId);
+    setSubsection(nextSection);
+    if (LABS.some((item) => item.v === v)) setLabsOpen(true);
+    syncLocation(asset, v, seriesId, timeWindow, nextSection);
+  };
+  const pickSubsection = (parentView: string, id: string) => {
+    setView(parentView); setSubsection(id); setNavOpen(false); localStorage.setItem('imp_view', parentView);
+    syncLocation(asset, parentView, seriesId, timeWindow, id);
   };
   const pickSeries = (nextSeries: string) => {
     setSeriesId(nextSeries);
@@ -281,13 +322,11 @@ export default function Dashboard() {
   const exactSeries = Array.isArray(ad.dashboardBundle?.series_options) ? ad.dashboardBundle.series_options : [];
   const selectedSeries = seriesId || ad.dashboardBundle?.scope?.series_id || '';
   const page = VIEW_META[view] || VIEW_META.overview;
-  const scope = ad.dashboardBundle?.scope;
-  const availability = ad.dashboardBundle?.availability?.status || 'unavailable';
-
+  const activeSubsection = SUBSECTIONS[view]?.find((item) => item.id === subsection);
   const Panel = ({ title, tag, html, onClick, className }: { title: string; tag?: string; html: string; onClick?: any; className?: string }) => (
     <div className="panel">
       <h3>{title}{tag ? <span className="tag">{tag}</span> : null}</h3>
-      <div className={['panel-content', className].filter(Boolean).join(' ')} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
+      <div className={['panel-content', className].filter(Boolean).join(' ')} onClick={onClick} dangerouslySetInnerHTML={{ __html: decorateMetricHelpHtml(html) }} />
     </div>
   );
 
@@ -297,28 +336,33 @@ export default function Dashboard() {
       <nav className={'sidebar' + (navOpen ? ' open' : '')} aria-label="Analytics navigation">
         <div className="side-brand"><span className="brand-word">IMPLIED<span>.</span></span></div>
         <div className="side-product">What prediction markets imply.</div>
-        {NAV.map((g) => (
-          <div className="nav-group" key={g.group}>
-            <div className="side-group-label">{g.group}</div>
-            {g.items.map((it) => (
-              <button key={it.v} className={'navitem' + (view === it.v ? ' active' : '')} onClick={() => pickView(it.v)} aria-current={view === it.v ? 'page' : undefined}>
-                <span className="ic">{it.ic}</span> {it.label}
-                {it.badge ? <span className="badge">{it.badge}</span> : null}
+        <div className="nav-group">
+          <div className="side-group-label">Dashboard</div>
+          {NAV.map((item) => <div className="nav-entry" key={item.v}>
+            <div className={'navitem-row' + (view === item.v ? ' active' : '')}>
+              <button className="navitem navitem-main" onClick={() => pickView(item.v)} aria-current={view === item.v ? 'page' : undefined}>
+                <span className="ic">{item.ic}</span><span>{item.label}</span>
               </button>
-            ))}
-          </div>
-        ))}
+              {SUBSECTIONS[item.v]?.length ? <button className="navitem-expand" onClick={() => setOpenNav((current) => current === item.v ? null : item.v)} aria-expanded={openNav === item.v} aria-controls={`${item.v}-subsections`} aria-label={`${openNav === item.v ? 'Hide' : 'Show'} ${item.label} sections`}>
+                {openNav === item.v ? '−' : '+'}
+              </button> : null}
+            </div>
+            {openNav === item.v && SUBSECTIONS[item.v]?.length ? <div className="nav-subnav" id={`${item.v}-subsections`} aria-label={`${item.label} sections`}>
+              {SUBSECTIONS[item.v].map((itemSection) => <button key={itemSection.id} className={'nav-subitem' + (view === item.v && subsection === itemSection.id ? ' active' : '')} onClick={() => pickSubsection(item.v, itemSection.id)}>
+                <span aria-hidden="true" />{itemSection.label}
+              </button>)}
+            </div> : null}
+          </div>)}
+        </div>
         <div className="nav-group labs-group">
           <button className="side-group-toggle" onClick={() => setLabsOpen((open) => !open)} aria-expanded={labsOpen} aria-controls="labs-navigation">
-            <span>LABS</span><span aria-hidden="true">{labsOpen ? '−' : '+'}</span>
+            <span>Labs</span><span className="group-chevron" aria-hidden="true">{labsOpen ? '−' : '+'}</span>
           </button>
           {labsOpen ? <div id="labs-navigation">
-            {LABS.map((it) => (
-              <button key={it.v} className={'navitem' + (view === it.v ? ' active' : '')} onClick={() => pickView(it.v)} aria-current={view === it.v ? 'page' : undefined}>
-                <span className="ic">{it.ic}</span> {it.label}
-                {it.badge ? <span className="badge">{it.badge}</span> : null}
-              </button>
-            ))}
+            {LABS.map((item) => <button key={item.v} className={'navitem' + (view === item.v ? ' active' : '')} onClick={() => pickView(item.v)} aria-current={view === item.v ? 'page' : undefined}>
+              <span className="ic">{item.ic}</span><span>{item.label}</span>
+              {item.badge ? <span className="badge">{item.badge}</span> : null}
+            </button>)}
           </div> : null}
         </div>
         <div className="side-foot">
@@ -337,24 +381,19 @@ export default function Dashboard() {
             ))}
           </div>
           <div className="spacer" />
-          <div className="connection-state"><span className={'dot' + (live ? ' on' : '')} />{live ? 'live updates' : '60s refresh'}</div>
           <div className="updated-at">{updated}</div>
           <button className="refresh-button" onClick={() => setRefreshTick((value) => value + 1)} aria-label="Refresh measurements">↻ <span>Refresh</span></button>
           <button className={'settings-button' + (view === 'settings' ? ' active' : '')} onClick={() => pickView('settings')} aria-label="Open settings" aria-pressed={view === 'settings'}>⚙</button>
         </header>
 
         <div className="context-bar">
-          <div className="context-asset"><span>Asset</span><strong>{asset}</strong></div>
           <label className="context-series">
-            <span>Exact settlement</span>
+            <span>Settlement</span>
             <select value={selectedSeries} onChange={(e) => pickSeries(e.target.value)} disabled={!exactSeries.length}>
-              {!exactSeries.length ? <option value="">No canonical series</option> : null}
+              {!exactSeries.length ? <option value="">No settlement available</option> : null}
               {exactSeries.map((row: any) => <option key={row.series_id} value={row.series_id}>{new Date(row.expires_at).toLocaleString()} · {row.bucket} · {row.market_count} markets</option>)}
             </select>
           </label>
-          <div className="context-fact"><span>Fit observed</span><strong>{ad.dashboardBundle?.as_of ? new Date(ad.dashboardBundle.as_of).toLocaleString() : '—'}</strong></div>
-          <div className="context-fact"><span>Model</span><strong className="mono">{scope?.model_version || '—'}</strong></div>
-          <div className={'context-status ' + availability}><span>Canonical fit</span><strong>{availability}</strong></div>
         </div>
 
         {loadError ? <div className="system-banner error" role="alert">
@@ -366,91 +405,100 @@ export default function Dashboard() {
 
         <main>
           <div className="page-heading">
-            <div><div className="page-kicker">{asset} · {page.scope}</div><h1>{page.title}</h1><p>{page.description}</p></div>
-            <div className="provenance-key" aria-label="Metric provenance">
-              <span className="provenance observed">observed</span><span className="provenance derived">derived</span><span className="provenance fitted">fitted</span>
-            </div>
+            <div><div className="page-kicker">{asset}{activeSubsection ? ` · ${page.title}` : ''}</div><h1>{activeSubsection?.label || page.title}</h1><p>{page.description}</p></div>
           </div>
 
           {/* views */}
           <section className={'view' + (view === 'overview' ? ' active' : '')}>
-            <section className="overview-snapshot">
-              <div className="snapshot-title"><span>Exact-settlement snapshot</span><strong>{asset} market-implied state</strong></div>
-              <H className="chips" html={P.renderSnapshotChips(ad.marketState)} />
+            {subsection === 'overview-state' ? <section className="overview-snapshot dashboard-section-anchor" id="overview-state">
+              <div className="snapshot-title"><strong>Market-implied state</strong></div>
               <H className="stats" html={P.renderSnapshotStats(ad.marketState)} />
-            </section>
+            </section> : null}
 
-            <div className="section-label">MARKET READ <span>descriptive summary · no recommendation</span></div>
-            <Panel title="What Polymarket Implies" tag="selected exact settlement" html={P.renderOverviewNarrative(ad.marketState, ad.distributionShift, ad.tail)} className="market-read" />
+            {subsection === 'overview-change' ? <div className="dashboard-section-anchor" id="overview-change">
+              <div className="section-label">CHANGE &amp; POSITIONING</div>
+              <div className="grid cols-2">
+                <Panel title="What Changed" html={P.renderDistributionShift(ad.distributionShift)} />
+                <Panel title="Holder Snapshot" html={P.renderHolderSummary(ad.holders)} />
+              </div>
+            </div> : null}
 
-            <div className="section-label">CHANGE &amp; POSITIONING <span>timestamped measurements only</span></div>
-            <div className="grid cols-2">
-              <Panel title="What Changed" tag="1h · 4h · 24h · 7d" html={P.renderDistributionShift(ad.distributionShift)} />
-              <Panel title="Holder Snapshot" tag="freshness gated" html={P.renderHolderSummary(ad.holders)} />
-            </div>
+            {subsection === 'overview-reliability' ? <div className="dashboard-section-anchor" id="overview-reliability">
+              <div className="section-label">RELIABILITY</div>
+              <div className="panel"><h3>Fit &amp; Coverage</h3><H className="cards compact-cards" html={P.renderFitCoverage(ad.marketState)} /></div>
+            </div> : null}
 
-            <div className="section-label">RELIABILITY <span>evidence behind the selected fit</span></div>
-            <div className="panel"><h3>Fit &amp; Coverage <span className="tag">quality diagnostics</span></h3><H className="cards compact-cards" html={P.renderFitCoverage(ad.marketState)} /></div>
-
-            <div className="section-label">PROBABILITY SURFACE PREVIEW <span>fitted terminal-price density</span></div>
-            <div className="panel">
-              <h3>Current Distribution <span className="tag">open Probability Surface for full detail</span></h3>
-              <DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} />
-            </div>
+            {subsection === 'overview-distribution' ? <div className="dashboard-section-anchor" id="overview-distribution">
+              <div className="section-label">PROBABILITY SURFACE</div>
+              <div className="panel">
+                <h3>Current Distribution</h3>
+                <DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} />
+              </div>
+            </div> : null}
           </section>
 
           <section className={'view' + (view === 'surface' ? ' active' : '')}>
-            <div className="panel"><h3>Survival Probability <span className="tag">raw terminal quotes → canonical fitted CDF</span></h3><ProbabilitySurface snapshot={ad.distribution} history={ad.distributionHistory} markets={ad.allMarkets || []} /></div>
-            <div className="panel"><h3>Probability Density <span className="tag">same canonical fitted distribution</span></h3><DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} /></div>
-            <div className="grid cols-2">
-              <div className="panel"><h3>Distribution History <span className="tag">selected exact settlement</span></h3><DistributionHistoryChart history={ad.distributionHistory} /></div>
-              <div className="panel"><h3>Implied Term Structure <span className="tag">median · 50/90% ranges · P↑</span></h3><TermStructureChart term={ad.termStructure} spot={ad.marketState?.spot} /></div>
-            </div>
-            <Panel title="Term Structure Detail" tag="all fitted exact-settlement series" html={P.renderTermStructure(ad.termStructure)} />
-            <div className="grid cols-2">
-              <div className="panel"><h3>Distribution Diagnostics</h3><H className="cards" html={P.renderMarketState(ad.marketState)} /></div>
-              <Panel title="Distribution Shift" tag="selected settlement · 1h / 4h / 24h / 7d" html={P.renderDistributionShift(ad.distributionShift)} />
-            </div>
-            <div className="section-label">LEVELS &amp; TAILS <span>terminal and barrier events remain separate</span></div>
-            <div className="panel">
-              <h3>Exact-Settlement Probability-Level Heatmap <span className="tag">terminal · barrier events separated</span></h3>
-              <LevelsHeatmap lv={ad.sentimentV2?.levels} asset={asset} />
-            </div>
-            <div className="grid cols-2">
-              <Panel title="Levels (detail)" html={P.renderCanonicalLevels(ad.sentimentV2?.levels)} />
-              <Panel title="Outcome Dispersion" tag="selected settlement · fitted width" html={P.renderDistributionFeatures(ad.marketState)} />
-              <Panel title="Probability Cliffs" tag="terminal · barrier events separated" html={P.renderCanonicalCliffs(ad.sentimentV2?.levels)} />
-              <Panel title="Downside Distribution Tail" tag="exact settlement · fitted CDF" html={P.renderTail(ad.tail)} />
-            </div>
+            {subsection === 'surface-probability' ? <div className="panel dashboard-section-anchor" id="surface-probability"><h3>Probability Above Price</h3><ProbabilitySurface snapshot={ad.distribution} history={ad.distributionHistory} markets={ad.allMarkets || []} /></div> : null}
+            {subsection === 'surface-distribution' ? <div className="panel dashboard-section-anchor" id="surface-distribution"><h3>Probability Distribution</h3><DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} /></div> : null}
+            {subsection === 'surface-term' ? <div className="dashboard-section-anchor" id="surface-term">
+              <div className="grid cols-2">
+                <div className="panel"><h3>Distribution History</h3><DistributionHistoryChart history={ad.distributionHistory} /></div>
+                <div className="panel"><h3>Implied Term Structure <span className="tag">median · 50/90% ranges · P↑</span></h3><TermStructureChart term={ad.termStructure} spot={ad.marketState?.spot} /></div>
+              </div>
+              <Panel title="Term Structure Detail" html={P.renderTermStructure(ad.termStructure)} />
+            </div> : null}
+            {subsection === 'surface-diagnostics' ? <div className="dashboard-section-anchor" id="surface-diagnostics">
+              <div className="grid cols-2">
+                <div className="panel"><h3>Distribution Diagnostics</h3><H className="cards" html={P.renderMarketState(ad.marketState)} /></div>
+                <Panel title="Distribution Shift" html={P.renderDistributionShift(ad.distributionShift)} />
+              </div>
+            </div> : null}
+            {subsection === 'surface-levels' ? <div className="dashboard-section-anchor" id="surface-levels">
+              <div className="section-label">LEVELS &amp; TAILS</div>
+              <div className="panel">
+                <h3>Probability Levels</h3>
+                <LevelsHeatmap lv={ad.sentimentV2?.levels} asset={asset} />
+              </div>
+              <div className="grid cols-2">
+                <Panel title="Levels (detail)" html={P.renderCanonicalLevels(ad.sentimentV2?.levels)} />
+                <Panel title="Outcome Dispersion" html={P.renderDistributionFeatures(ad.marketState)} />
+                <Panel title="Probability Cliffs" html={P.renderCanonicalCliffs(ad.sentimentV2?.levels)} />
+                <Panel title="Downside Distribution Tail" html={P.renderTail(ad.tail)} />
+              </div>
+            </div> : null}
           </section>
 
           <section className={'view' + (view === 'ladder' ? ' active' : '')}>
-            <div className="panel"><h3>BTC Market Ladder <span className="tag">exact settlement · liquidity-aware</span></h3><PredictionMarketChain markets={ad.allMarkets || []} spot={ad.marketState?.spot} expiresAt={ad.marketState?.expires_at} provenance={ad.rawChainProvenance} distribution={ad.distribution} /></div>
+            <div className="panel"><h3>BTC Market Ladder</h3><PredictionMarketChain markets={ad.allMarkets || []} spot={ad.marketState?.spot} expiresAt={ad.marketState?.expires_at} distribution={ad.distribution} /></div>
           </section>
 
           <section className={'view' + (view === 'holders' ? ' active' : '')}>
-            <Panel title="Holders · Selected Settlement" tag="persisted per-wallet AUM · freshness gated" html={P.renderHolders(ad.holders)} />
+            <Panel title="Holder Positions" html={P.renderHolders(ad.holders)} />
           </section>
 
           <section className={'view' + (view === 'repricing' ? ' active' : '')}>
-            <RepricingWorkspace asset={asset} shift={ad.distributionShift} history={ad.distributionHistory} rows={ad.repricing || []} selectedWindow={timeWindow} onWindowChange={pickTimeWindow} />
-            <div className="scope-notice"><strong>Universe boundary</strong><span>The heatmap and movers scan all open {asset} markets. The change summary and distribution history remain tied to the selected exact settlement.</span></div>
-            <div className="grid cols-2"><Panel title={`Belief Flow · ${asset}`} tag="Δbelief × capital · 24h" html={P.renderFlow(ad.flow)} /><Panel title="Top Surprises" tag="move vs own trend" html={P.renderSurprises(ad.surprises)} /></div>
+            {subsection === 'repricing-market' ? <div className="dashboard-section-anchor" id="repricing-market">
+              <RepricingWorkspace asset={asset} shift={ad.distributionShift} history={ad.distributionHistory} rows={ad.repricing || []} selectedWindow={timeWindow} onWindowChange={pickTimeWindow} />
+            </div> : null}
+            {subsection === 'repricing-flow' ? <div className="dashboard-section-anchor" id="repricing-flow">
+              <div className="scope-notice"><strong>Universe boundary</strong><span>The heatmap and movers scan all open {asset} markets. The change summary and distribution history remain tied to the selected exact settlement.</span></div>
+              <div className="grid cols-2"><Panel title={`Belief Flow · ${asset}`} tag="Δbelief × capital · 24h" html={P.renderFlow(ad.flow)} /><Panel title="Largest 24h Trend Changes" html={P.renderSurprises(ad.surprises)} /></div>
+            </div> : null}
           </section>
 
           <section className={'view' + (view === 'disagreements' ? ' active' : '')}>
-            <Panel title="Current Measurement Disagreements" tag="selected exact settlement · no recommendation" html={P.renderMarketDisagreements(ad.sentimentV2, ad.distributionShift, ad.holders)} />
+            <Panel title="Current Measurement Disagreements" html={P.renderMarketDisagreements(ad.sentimentV2, ad.distributionShift, ad.holders)} />
           </section>
 
           <section className={'view' + (view === 'narratives' ? ' active' : '')}>
             <div className="scope-notice"><strong>Universe boundary</strong><span>Narrative aggregates use their own constituent markets and are not part of the selected exact-settlement fit.</span></div>
             <Panel title="Top Narrative Shifts" tag="by velocity" html={P.renderNarratives(gd.narratives)} />
             <Panel title="Narrative Exposure Matrix" tag="conviction × affected asset" html={P.renderNarrativeHeatmap(gd.narrativeHeatmap)} />
-            <Panel title="Narrative / Asset Co-movement" tag="first differences · observed history" html={P.renderNarrativeCorrelations(gd.narrativeCorrelations)} />
+            <Panel title="Narrative / Asset Co-movement" html={P.renderNarrativeCorrelations(gd.narrativeCorrelations)} />
           </section>
 
           <section className={'view' + (view === 'featured' ? ' active' : '')}>
-            <Panel title={`Notable ${asset} Measurements`} tag="selected exact settlement · observed · derived · fitted" html={P.renderFeaturedMetrics(ad)} />
+            <Panel title={`Notable ${asset} Measurements`} html={P.renderFeaturedMetrics(ad)} />
           </section>
 
           <section className={'view' + (view === 'scenario' ? ' active' : '')}>
@@ -458,20 +506,30 @@ export default function Dashboard() {
           </section>
 
           <section className={'view' + (view === 'quality' ? ' active' : '')}>
-            <div className="section-label">CURRENT AVAILABILITY <span>component-level status and reason codes</span></div>
-            <Panel title="Availability" tag="selected exact settlement" html={P.renderCurrentAvailability(ad.dashboardBundle)} />
-            <div className="section-label">FIT DIAGNOSTICS <span>identification, coverage, residuals and estimator uncertainty</span></div>
-            <div className="panel"><h3>Current Fit &amp; Coverage <span className="tag">selected exact settlement</span></h3><H className="cards" html={P.renderMarketState(ad.marketState)} /></div>
-            <div className="section-label">INPUT AUDIT <span>current books remain separate from fitted snapshot inputs</span></div>
-            <Panel title="Selected Input Coverage" tag="included · excluded · missing" html={P.renderInputAudit(ad.dashboardBundle)} />
-            <Panel title="Classification Audit" tag="extraction · eligibility · rejected inputs" html={P.renderClassificationAudit(ad.classificationAudit)} />
-            <Panel title="Production Health" tag="freshness · fit gates · realized-price lag" html={P.renderProductionHealth(ad.productionHealth, asset)} />
-            <div className="section-label">HISTORICAL CALIBRATION <span>resolved outcomes only</span></div>
-            <Panel title="Distribution Calibration" tag="PIT · interval coverage · median calibration" html={P.renderModelHealth(ad.modelHealth)} />
-            <Panel title="Level Calibration" tag="declared certainty vs realized support/resistance hold rate" html={P.renderLevelHealth(ad.levelHealth)} />
-            <div className="section-label">ACTIVE PROBABILITY TRANSFORM <span>runtime model and provenance by tenor</span></div>
-            <Panel title="Debias Model" tag="active beta table · validation status by tenor" html={P.renderDebiasHealth(ad.debiasHealth)} />
-            <div className="panel methodology"><h3>Methodology &amp; Limitations</h3><p>Implied derives descriptive measurements from Polymarket prices. Fitted distributions depend on market semantics, executable-book quality, model assumptions and exact-settlement coverage. They are not forecasts, expected values, price targets or trading recommendations.</p><p>Passing a statistical gate means the available resolved sample did not reveal a material failure under that gate. It is not proof of calibration. Thin, stale, unidentified or unmatched inputs remain unavailable rather than being filled with nearby contracts.</p></div>
+            {subsection === 'quality-availability' ? <div className="dashboard-section-anchor" id="quality-availability">
+              <div className="section-label">CURRENT AVAILABILITY <span>component-level status and reason codes</span></div>
+              <Panel title="Availability" tag="selected exact settlement" html={P.renderCurrentAvailability(ad.dashboardBundle)} />
+            </div> : null}
+            {subsection === 'quality-fit' ? <div className="dashboard-section-anchor" id="quality-fit">
+              <div className="section-label">FIT DIAGNOSTICS <span>identification, coverage, residuals and estimator uncertainty</span></div>
+              <div className="panel"><h3>Current Fit &amp; Coverage <span className="tag">selected exact settlement</span></h3><H className="cards" html={P.renderMarketState(ad.marketState)} /></div>
+            </div> : null}
+            {subsection === 'quality-inputs' ? <div className="dashboard-section-anchor" id="quality-inputs">
+              <div className="section-label">INPUT AUDIT <span>current books remain separate from fitted snapshot inputs</span></div>
+              <Panel title="Selected Input Coverage" tag="included · excluded · missing" html={P.renderInputAudit(ad.dashboardBundle)} />
+              <Panel title="Classification Audit" tag="extraction · eligibility · rejected inputs" html={P.renderClassificationAudit(ad.classificationAudit)} />
+              <Panel title="Production Health" tag="freshness · fit gates · realized-price lag" html={P.renderProductionHealth(ad.productionHealth, asset)} />
+            </div> : null}
+            {subsection === 'quality-calibration' ? <div className="dashboard-section-anchor" id="quality-calibration">
+              <div className="section-label">HISTORICAL CALIBRATION <span>resolved outcomes only</span></div>
+              <Panel title="Distribution Calibration" tag="PIT · interval coverage · median calibration" html={P.renderModelHealth(ad.modelHealth)} />
+              <Panel title="Level Calibration" tag="declared certainty vs realized support/resistance hold rate" html={P.renderLevelHealth(ad.levelHealth)} />
+            </div> : null}
+            {subsection === 'quality-transform' ? <div className="dashboard-section-anchor" id="quality-transform">
+              <div className="section-label">ACTIVE PROBABILITY TRANSFORM <span>runtime model and provenance by tenor</span></div>
+              <Panel title="Debias Model" tag="active beta table · validation status by tenor" html={P.renderDebiasHealth(ad.debiasHealth)} />
+            </div> : null}
+            {subsection === 'quality-methodology' ? <div className="panel methodology"><h3>Methodology &amp; Limitations</h3><p>Implied derives descriptive measurements from Polymarket prices. Fitted distributions depend on market semantics, executable-book quality, model assumptions and exact-settlement coverage. They are not forecasts, expected values, price targets or trading recommendations.</p><p>Passing a statistical gate means the available resolved sample did not reveal a material failure under that gate. It is not proof of calibration. Thin, stale, unidentified or unmatched inputs remain unavailable rather than being filled with nearby contracts.</p></div> : null}
           </section>
 
           <section className={'view' + (view === 'live' ? ' active' : '')}>
@@ -501,6 +559,7 @@ export default function Dashboard() {
           </section>
         </main>
       </div>
+      <MetricHelpDrawer />
     </>
   );
 }
