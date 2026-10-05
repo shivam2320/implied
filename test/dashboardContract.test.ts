@@ -347,7 +347,7 @@ test('complex dashboard metrics open a shared explanatory drawer', () => {
   const glossary = readFileSync(new URL('../dashboard/lib/metricHelp.ts', import.meta.url), 'utf8');
   const styles = readFileSync(new URL('../dashboard/app/globals.css', import.meta.url), 'utf8');
   for (const invariant of ['decorateMetricHelpHtml', '<MetricHelpDrawer />']) assert.equal(dashboard.includes(invariant), true, invariant);
-  for (const invariant of ['What is it?', 'How to read it', 'How it can be used', 'data-metric-help', 'metric-help-drawer', "role=\"complementary\"", 'metric-help-open', 'metric-help-source']) assert.equal(drawer.includes(invariant), true, invariant);
+  for (const invariant of ['What it means', 'How to read it', 'Why it is useful', 'data-metric-help', 'metric-help-drawer', "role=\"complementary\"", 'metric-help-open', 'metric-help-source']) assert.equal(drawer.includes(invariant), true, invariant);
   for (const invariant of ['.metric-help-open .content{margin-right:440px', '.metric-help-source{', '.metric-help-scrim{display:none}']) assert.equal(styles.includes(invariant), true, invariant);
   for (const invariant of ['Crowd-implied median', 'Implied dispersion', 'Market–model residual', 'Belief flow', 'Expected shortfall at 5%', 'Chance of positive P&L']) assert.equal(glossary.includes(invariant), true, invariant);
   assert.equal(glossary.includes('replace(/(<div class="k">)'), true);

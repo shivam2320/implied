@@ -65,7 +65,7 @@ export function renderHolderSummary(h: any): string {
     const label = holderOutcomeSide(h, outcome.label).name;
     const composition = outcome.composition || {};
     const largeAum = composition.large_wallets?.aum_usd ?? ((composition.whales?.aum_usd || 0) + (composition.dolphins?.aum_usd || 0));
-    return { ...outcome, label, largeAum };
+    return { ...outcome, label, tone: holderOutcomeSide(h, outcome.label).tone, largeAum };
   });
   const total = outcomes.reduce((sum: number, outcome: any) => sum + (outcome.aum_usd || 0), 0);
   const largeTotal = outcomes.reduce((sum: number, outcome: any) => sum + outcome.largeAum, 0);
@@ -75,11 +75,11 @@ export function renderHolderSummary(h: any): string {
   const topSmart = [...scoredOutcomes].sort((a: any, b: any) => b.smart_score - a.smart_score)[0];
   const listed = outcomes.flatMap((outcome: any) => outcome.top_holders || []).sort((a: any, b: any) => (b.aum_usd || 0) - (a.aum_usd || 0)).slice(0, 5);
   const topFiveShare = total > 0 ? listed.reduce((sum: number, holder: any) => sum + (holder.aum_usd || 0), 0) / total : null;
-  const card = (label: string, value: string, detail: string) => `<div class="card"><div class="k">${label}</div><div class="v">${value}</div><div class="s">${detail}</div></div>`;
+  const card = (label: string, value: string, detail: string, tone = '') => `<div class="card holder-summary-card ${tone}"><div class="k">${label}</div><div class="v">${value}</div><div class="s">${detail}</div></div>`;
   return `<div class="cards compact-cards">
-    ${card('Outcome allocation', total > 0 ? `${num((topOutcome.aum_usd / total) * 100, 1)}% ${topOutcome.label}` : '—', `${usd(topOutcome.aum_usd)} of ${usd(total)} covered AUM`)}
-    ${card('Large-holder allocation', largeTotal > 0 ? `${num((topLarge.largeAum / largeTotal) * 100, 1)}% ${topLarge.label}` : '—', `${usd(largeTotal)} large-holder AUM`)}
-    ${card('Holder smart score', topSmart ? `${topSmart.label} ${num(topSmart.smart_score, 1)}/100` : '—', topSmart ? `${num(topSmart.smart_score_coverage_pct || 0, 1)}% of ${topSmart.label} AUM scored` : 'insufficient closed-position history')}
+    ${card('Outcome allocation', total > 0 ? `${num((topOutcome.aum_usd / total) * 100, 1)}% ${topOutcome.label}` : '—', `${usd(topOutcome.aum_usd)} of ${usd(total)} covered AUM`, topOutcome.tone)}
+    ${card('Large-holder allocation', largeTotal > 0 ? `${num((topLarge.largeAum / largeTotal) * 100, 1)}% ${topLarge.label}` : '—', `${usd(largeTotal)} large-holder AUM`, topLarge.tone)}
+    ${card('Holder smart score', topSmart ? `${topSmart.label} ${num(topSmart.smart_score, 1)}/100` : '—', topSmart ? `${num(topSmart.smart_score_coverage_pct || 0, 1)}% of ${topSmart.label} AUM scored` : 'insufficient closed-position history', 'smart')}
     ${card('Top-five concentration', topFiveShare == null ? '—' : `${num(topFiveShare * 100, 1)}%`, 'share of covered AUM in listed top positions')}
     ${card('Snapshot freshness', 'Fresh', h.captured_at ? `captured ${new Date(h.captured_at).toLocaleString()}` : 'valid capture time')}
   </div><div class="sticker muted" style="margin-top:8px">Wallet size describes source cohorts; it does not establish information advantage.</div>`;

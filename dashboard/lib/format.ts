@@ -1,6 +1,6 @@
 // Shared formatters + label humanizers (ported from the static dashboard).
 
-export const ASSETS = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE'];
+export const ASSETS = ['BTC', 'ETH', 'DOGE'];
 
 export const num = (x: any, d = 2): string =>
   x == null || Number.isNaN(x) ? '—' : Number(x).toLocaleString(undefined, { maximumFractionDigits: d });

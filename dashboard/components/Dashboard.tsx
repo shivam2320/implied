@@ -35,12 +35,6 @@ const LABS: NavItem[] = [
 ];
 
 const SUBSECTIONS: Record<string, Subsection[]> = {
-  overview: [
-    { id: 'overview-state', label: 'Market state' },
-    { id: 'overview-change', label: 'Change & positioning' },
-    { id: 'overview-reliability', label: 'Reliability' },
-    { id: 'overview-distribution', label: 'Current distribution' },
-  ],
   surface: [
     { id: 'surface-probability', label: 'Probability above price' },
     { id: 'surface-distribution', label: 'Distribution' },
@@ -115,8 +109,8 @@ export default function Dashboard() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
   const [labsOpen, setLabsOpen] = useState(false);
-  const [openNav, setOpenNav] = useState<string | null>('overview');
-  const [subsection, setSubsection] = useState('overview-state');
+  const [openNav, setOpenNav] = useState<string | null>(null);
+  const [subsection, setSubsection] = useState('');
   const [timeWindow, setTimeWindow] = useState<'1h' | '4h' | '24h' | '7d'>('4h');
 
   // hydrate persisted prefs after mount (avoids SSR mismatch)
@@ -302,6 +296,7 @@ export default function Dashboard() {
     const nextSection = SUBSECTIONS[v]?.[0]?.id || '';
     setView(v); setNavOpen(false); localStorage.setItem('imp_view', v);
     setSubsection(nextSection);
+    if (SUBSECTIONS[v]?.length) setOpenNav(v);
     if (LABS.some((item) => item.v === v)) setLabsOpen(true);
     syncLocation(asset, v, seriesId, timeWindow, nextSection);
   };
@@ -323,6 +318,7 @@ export default function Dashboard() {
   const selectedSeries = seriesId || ad.dashboardBundle?.scope?.series_id || '';
   const page = VIEW_META[view] || VIEW_META.overview;
   const activeSubsection = SUBSECTIONS[view]?.find((item) => item.id === subsection);
+  const settlementLabel = (row: any) => `${new Date(row.expires_at).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${hz(row.bucket)} · ${row.market_count} markets`;
   const Panel = ({ title, tag, html, onClick, className }: { title: string; tag?: string; html: string; onClick?: any; className?: string }) => (
     <div className="panel">
       <h3>{title}{tag ? <span className="tag">{tag}</span> : null}</h3>
@@ -391,7 +387,7 @@ export default function Dashboard() {
             <span>Settlement</span>
             <select value={selectedSeries} onChange={(e) => pickSeries(e.target.value)} disabled={!exactSeries.length}>
               {!exactSeries.length ? <option value="">No settlement available</option> : null}
-              {exactSeries.map((row: any) => <option key={row.series_id} value={row.series_id}>{new Date(row.expires_at).toLocaleString()} · {row.bucket} · {row.market_count} markets</option>)}
+              {exactSeries.map((row: any) => <option key={row.series_id} value={row.series_id}>{settlementLabel(row)}</option>)}
             </select>
           </label>
         </div>
@@ -410,31 +406,26 @@ export default function Dashboard() {
 
           {/* views */}
           <section className={'view' + (view === 'overview' ? ' active' : '')}>
-            {subsection === 'overview-state' ? <section className="overview-snapshot dashboard-section-anchor" id="overview-state">
+            <section className="overview-snapshot">
               <div className="snapshot-title"><strong>Market-implied state</strong></div>
               <H className="stats" html={P.renderSnapshotStats(ad.marketState)} />
-            </section> : null}
+            </section>
 
-            {subsection === 'overview-change' ? <div className="dashboard-section-anchor" id="overview-change">
+            <div>
               <div className="section-label">CHANGE &amp; POSITIONING</div>
               <div className="grid cols-2">
                 <Panel title="What Changed" html={P.renderDistributionShift(ad.distributionShift)} />
                 <Panel title="Holder Snapshot" html={P.renderHolderSummary(ad.holders)} />
               </div>
-            </div> : null}
+            </div>
 
-            {subsection === 'overview-reliability' ? <div className="dashboard-section-anchor" id="overview-reliability">
-              <div className="section-label">RELIABILITY</div>
-              <div className="panel"><h3>Fit &amp; Coverage</h3><H className="cards compact-cards" html={P.renderFitCoverage(ad.marketState)} /></div>
-            </div> : null}
-
-            {subsection === 'overview-distribution' ? <div className="dashboard-section-anchor" id="overview-distribution">
+            <div>
               <div className="section-label">PROBABILITY SURFACE</div>
               <div className="panel">
                 <h3>Current Distribution</h3>
                 <DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} />
               </div>
-            </div> : null}
+            </div>
           </section>
 
           <section className={'view' + (view === 'surface' ? ' active' : '')}>
@@ -502,7 +493,7 @@ export default function Dashboard() {
           </section>
 
           <section className={'view' + (view === 'scenario' ? ' active' : '')}>
-            <ScenarioLab snapshot={ad.distribution} markets={ad.allMarkets || []} asset={asset} />
+            <ScenarioLab snapshot={ad.distribution} markets={ad.allMarkets || []} levels={ad.sentimentV2?.levels} asset={asset} />
           </section>
 
           <section className={'view' + (view === 'quality' ? ' active' : '')}>

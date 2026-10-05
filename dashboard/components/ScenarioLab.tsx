@@ -24,7 +24,7 @@ type EligibleContract = ScenarioContract & {
   depth: number | null;
 };
 
-type Props = { snapshot?: any; markets?: any[]; asset: string };
+type Props = { snapshot?: any; markets?: any[]; levels?: any; asset: string };
 
 const W = 920;
 const H = 500;
@@ -121,7 +121,7 @@ function niceTicks(lower: number, upper: number, count = 6): number[] {
   return ticks;
 }
 
-export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
+export default function ScenarioLab({ snapshot, markets = [], levels, asset }: Props) {
   const [medianShift, setMedianShift] = useState(0);
   const [width, setWidth] = useState(1);
   const [selectedId, setSelectedId] = useState('');
@@ -135,6 +135,15 @@ export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
   const hasDistribution = isMixtureParams(rawParams) && median > 0;
   const baseline = hasDistribution ? rawParams as MixtureParams : null;
   const scenario = baseline ? transformMixture(baseline, median, medianShift, width) : null;
+  const marketLevels = useMemo(() => {
+    const windows = Array.isArray(levels) ? levels : Object.values(levels || {});
+    const window: any = windows.find((item: any) => item?.bucket === 'daily') || windows[0];
+    const support = (window?.support || []).filter((item: any) => Number.isFinite(Number(item.price)) && Number(item.price) < median)
+      .sort((a: any, b: any) => Number(b.price) - Number(a.price)).slice(0, 1).map((item: any) => ({ ...item, kind: 'support' }));
+    const resistance = (window?.resistance || []).filter((item: any) => Number.isFinite(Number(item.price)) && Number(item.price) > median)
+      .sort((a: any, b: any) => Number(a.price) - Number(b.price)).slice(0, 1).map((item: any) => ({ ...item, kind: 'resistance' }));
+    return [...support, ...resistance];
+  }, [levels, median]);
   const eligible = useMemo(() => markets.map(normalizeContract).filter((market): market is EligibleContract => market != null)
     .sort((a, b) => contractLevel(a) - contractLevel(b)), [markets]);
   const contractMap = useMemo(() => new Map<string, EligibleContract>(eligible.map((market) => [market.id, market])), [eligible]);
@@ -165,8 +174,14 @@ export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
     const baselineP99 = mixtureQuantile(0.99, baseline);
     const leftTail = median - baselineP01;
     const rightTail = baselineP99 - median;
-    let lower = Math.min(baselineP01, median * 0.9 - leftTail * 1.1, ...keyLevels);
-    let upper = Math.max(baselineP99, median * 1.1 + rightTail * 1.1, ...keyLevels);
+    const shiftedMedian = median * (1 + medianShift / 100);
+    const scenarioLevels = marketLevels.map((level: any) => ({
+      ...level,
+      price: shiftedMedian * Math.pow(Number(level.price) / median, width),
+    }));
+    const marketLevelPrices = scenarioLevels.map((level: any) => Number(level.price));
+    let lower = Math.min(baselineP01, median * 0.93 - leftTail * 1.1, ...keyLevels, ...marketLevelPrices);
+    let upper = Math.max(baselineP99, median * 1.07 + rightTail * 1.1, ...keyLevels, ...marketLevelPrices);
     const span = Math.max(upper - lower, median * 0.04);
     lower = Math.max(1, lower - span * 0.06);
     upper += span * 0.06;
@@ -176,23 +191,25 @@ export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
       const price = lower + (index / 240) * (upper - lower);
       return { price, baseline: mixturePdf(price, baseline), scenario: mixturePdf(price, scenario) };
     });
-    const densityEnvelope = [
-      baseline,
-      transformMixture(baseline, median, -10, 0.5),
-      transformMixture(baseline, median, 10, 0.5),
-    ];
     const maxDensity = Math.max(
-      ...densityEnvelope.flatMap((distribution) => Array.from({ length: 241 }, (_, index) => {
-        const price = lower + (index / 240) * (upper - lower);
-        return mixturePdf(price, distribution);
-      })),
+      ...densityPoints.flatMap((point) => [point.baseline, point.scenario]),
       Number.EPSILON,
-    ) * 1.02;
+    ) * 1.05;
     const densityTop = 32;
     const densityBottom = 300;
     const densityY = (density: number) => densityBottom - (density / maxDensity) * (densityBottom - densityTop);
     const densityPath = (field: 'baseline' | 'scenario') => densityPoints.map((point, index) => `${index ? 'L' : 'M'}${sx(point.price).toFixed(1)},${densityY(point[field]).toFixed(1)}`).join(' ');
     const densityArea = (field: 'baseline' | 'scenario') => `${densityPath(field)} L${sx(upper).toFixed(1)},${densityBottom} L${sx(lower).toFixed(1)},${densityBottom} Z`;
+    const densityAreaBetween = (field: 'baseline' | 'scenario', from: number, to: number) => {
+      const points = densityPoints.filter((point) => point.price >= from && point.price <= to);
+      if (points.length < 2) return '';
+      return `M${sx(points[0].price).toFixed(1)},${densityBottom} ${points.map((point) => `L${sx(point.price).toFixed(1)},${densityY(point[field]).toFixed(1)}`).join(' ')} L${sx(points[points.length - 1].price).toFixed(1)},${densityBottom} Z`;
+    };
+    const scenarioP05 = mixtureQuantile(0.05, scenario);
+    const scenarioP16 = mixtureQuantile(0.158655, scenario);
+    const scenarioP25 = mixtureQuantile(0.25, scenario);
+    const scenarioP75 = mixtureQuantile(0.75, scenario);
+    const scenarioP95 = mixtureQuantile(0.95, scenario);
 
     const finiteRegions = summary?.regions ?? [];
     const maxAbsPnl = Math.max(1, ...finiteRegions.map((region) => Math.abs(region.pnl)));
@@ -212,11 +229,16 @@ export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
     return {
       lower, upper, sx, densityArea, densityPath, densityY, densityTop, densityBottom, payoffPath, payoffY, payoffMid,
       ticks: niceTicks(lower, upper), visiblePayoff,
+      scenarioArea90: densityAreaBetween('scenario', scenarioP05, scenarioP95),
+      scenarioArea50: densityAreaBetween('scenario', scenarioP25, scenarioP75),
+      scenarioAreaDownside: densityAreaBetween('scenario', lower, scenarioP16),
+      scenarioP05, scenarioP25, scenarioP75, scenarioP95,
       keyLevels: [...new Set(keyLevels)].filter((level) => level >= lower && level <= upper),
+      marketLevels: scenarioLevels.filter((level: any) => Number(level.price) >= lower && Number(level.price) <= upper),
       baselineMedian: mixtureQuantile(0.5, baseline),
       scenarioMedian: mixtureQuantile(0.5, scenario),
     };
-  }, [baseline, scenario, activePositions, contractMap, median, summary]);
+  }, [baseline, scenario, activePositions, contractMap, median, medianShift, width, summary, marketLevels]);
 
   const onChartMove = (event: React.PointerEvent<SVGSVGElement>) => {
     if (!chart || !baseline || !scenario || !chartRef.current) return;
@@ -282,11 +304,11 @@ export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
 
       <div className="scenario-workspace">
         <section className="scenario-controls" aria-label="Scenario controls">
-          <div className="scenario-section-heading"><span>01</span><div><strong>Set your BTC scenario</strong><small>Choose the center and spread of possible settlement prices</small></div></div>
+          <div className="scenario-section-heading"><span>02</span><div><strong>Set your BTC scenario</strong><small>Choose the center and spread of possible settlement prices</small></div></div>
           <label className="scenario-control">
             <div><span>Scenario median—not an exact price <MetricHelpButton metric="median" /></span><output className={medianShift > 0 ? 'positive' : medianShift < 0 ? 'negative' : ''}>{usd(scenarioMedian)}</output></div>
-            <input type="range" min="-10" max="10" step="0.25" value={medianShift} onChange={(event) => setMedianShift(Number(event.target.value))} />
-            <div className="scenario-scale"><span>{usd(median * 0.9)}</span><span>Current {usd(median)}</span><span>{usd(median * 1.1)}</span></div>
+            <input type="range" min="-7" max="7" step="0.25" value={medianShift} onChange={(event) => setMedianShift(Number(event.target.value))} />
+            <div className="scenario-scale"><span>{usd(median * 0.93)}</span><span>Current {usd(median)}</span><span>{usd(median * 1.07)}</span></div>
           </label>
           <label className="scenario-control">
             <div><span>Uncertainty around that price <MetricHelpButton metric="dispersion" /></span><output>{widthLabel}</output></div>
@@ -297,7 +319,7 @@ export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
         </section>
 
         <section className="scenario-builder" aria-label="Position builder">
-          <div className="scenario-section-heading"><span>02</span><div><strong>Choose an outcome</strong><small>Each contract pays $1 if your selected outcome happens</small></div></div>
+          <div className="scenario-section-heading"><span>01</span><div><strong>Choose an outcome</strong><small>Each contract pays $1 if your selected outcome happens</small></div></div>
           <div className="scenario-add-row">
             <label><span>Contract</span><select value={selected?.id ?? ''} onChange={(event) => setSelectedId(event.target.value)}>{eligible.map((contract) => <option key={contract.id} value={contract.id}>{contractLabel(contract)}</option>)}</select></label>
             <div className="scenario-side-picker" aria-label="Position outcome">
@@ -351,13 +373,18 @@ export default function ScenarioLab({ snapshot, markets = [], asset }: Props) {
         {chart ? <svg ref={chartRef} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Baseline and scenario distributions with portfolio settlement payoff" onPointerMove={onChartMove} onPointerLeave={() => setHover(null)}>
           <line x1={PAD.left} y1={chart.densityBottom} x2={W - PAD.right} y2={chart.densityBottom} className="scenario-divider" />
           <path d={chart.densityArea('baseline')} className="scenario-density-area baseline" />
-          <path d={chart.densityArea('scenario')} className="scenario-density-area simulated" />
+          <path d={chart.scenarioArea90} className="scenario-range-area range90" />
+          <path d={chart.scenarioArea50} className="scenario-range-area range50" />
+          <path d={chart.scenarioAreaDownside} className="scenario-range-area downside" />
           <path d={chart.densityPath('baseline')} className="scenario-density-line baseline" />
           <path d={chart.densityPath('scenario')} className="scenario-density-line simulated" />
           <line x1={chart.sx(chart.baselineMedian)} y1={PAD.top} x2={chart.sx(chart.baselineMedian)} y2={chart.densityBottom} className="scenario-median baseline" />
           <line x1={chart.sx(chart.scenarioMedian)} y1={PAD.top} x2={chart.sx(chart.scenarioMedian)} y2={chart.densityBottom} className="scenario-median simulated" />
           <text x={chart.sx(chart.baselineMedian) - 5} y={42} textAnchor="end" className="scenario-marker-label baseline">Current {shortPrice(chart.baselineMedian)}</text>
           <text x={chart.sx(chart.scenarioMedian) + 5} y={55} textAnchor="start" className="scenario-marker-label simulated">Scenario {shortPrice(chart.scenarioMedian)}</text>
+          <line x1={chart.sx(chart.scenarioP25)} y1={chart.densityBottom + 8} x2={chart.sx(chart.scenarioP75)} y2={chart.densityBottom + 8} className="scenario-range-caliper" />
+          <text x={(chart.sx(chart.scenarioP25) + chart.sx(chart.scenarioP75)) / 2} y={chart.densityBottom + 20} textAnchor="middle" className="scenario-range-label">50% range</text>
+          {chart.marketLevels.map((level: any, index: number) => <g key={`${level.kind}:${level.price}`}><line x1={chart.sx(Number(level.price))} x2={chart.sx(Number(level.price))} y1={76} y2={chart.densityBottom} className={`scenario-market-level ${level.kind}`} /><text x={chart.sx(Number(level.price))} y={88 + (index % 2) * 12} textAnchor="middle" className={`scenario-market-level-label ${level.kind}`}>{level.kind === 'support' ? 'Support' : 'Resistance'} {shortPrice(Number(level.price))}{Number.isFinite(Number(level.certainty)) ? ` · ${Math.round(Number(level.certainty) * 100)}%` : ''}</text></g>)}
           {chart.keyLevels.map((level) => <g key={level}><line x1={chart.sx(level)} x2={chart.sx(level)} y1={62} y2={H - PAD.bottom} className="scenario-contract-level" /><text x={chart.sx(level)} y={72} textAnchor="middle" className="scenario-contract-label">Contract {shortPrice(level)}</text></g>)}
           <line x1={PAD.left} y1={chart.payoffMid} x2={W - PAD.right} y2={chart.payoffMid} className="scenario-zero" />
           {chart.visiblePayoff.map((region, index) => <line key={`${region.from}:${index}`} x1={chart.sx(region.from)} x2={chart.sx(region.to)} y1={chart.payoffY(region.pnl)} y2={chart.payoffY(region.pnl)} className={region.pnl > 0 ? 'scenario-payoff positive' : region.pnl < 0 ? 'scenario-payoff negative' : 'scenario-payoff'} />)}

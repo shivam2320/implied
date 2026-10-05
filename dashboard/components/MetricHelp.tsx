@@ -72,9 +72,9 @@ export default function MetricHelpDrawer() {
         </div>
       </header>
       {help.formula ? <div className="metric-help-formula">{help.formula}</div> : null}
-      <section><span>01</span><div><h3>What is it?</h3><p>{help.what}</p></div></section>
+      <section><span>01</span><div><h3>What it means</h3><p>{help.what}</p></div></section>
       <section><span>02</span><div><h3>How to read it</h3><p>{help.read}</p></div></section>
-      <section><span>03</span><div><h3>How it can be used</h3><p>{help.use}</p></div></section>
+      <section><span>03</span><div><h3>Why it is useful</h3><p>{help.use}</p></div></section>
     </aside>
   </>;
 }
