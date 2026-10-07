@@ -37,7 +37,7 @@ const kUsd = (x: number) => { const a = Math.abs(x); return a >= 1000 ? '$' + (x
 
 const W = 760, HGT = 320, PADL = 16, PADR = 16, PADT = 48, PADB = 28;
 
-export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?: any }) {
+export default function DistributionCurve({ v2, snapshot, editorial = false }: { v2: any; snapshot?: any; editorial?: boolean }) {
   const buckets: Bucket[] = v2?.buckets || [];
   const canonical: Bucket | null = snapshot?.distribution?.params ? {
     bucket: snapshot.bucket,
@@ -137,7 +137,7 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
     const ticks = niceTicks(lo, hi).map((t) => ({ t, px: sx(t) })).filter((t) => t.px > PADL + 8 && t.px < W - PADR - 8);
 
     return { lo, hi, sx, sy, base, line, markers, ticks, yMax, p05, p95, p25, p75, downsideX, downsideMovePct, downsideP, pAbove, secondary,
-      area90: areaIn(p05, p95), area50: areaIn(p25, p75), areaDownside: downsideX == null ? '' : areaIn(lo, downsideX) };
+      area90: areaIn(p05, p95), area50: areaIn(p25, p75), areaDownside: downsideX == null ? '' : areaIn(lo, downsideX), areaUpside: areaIn(p75, hi) };
   }, [dist, spot, lvl]);
 
   const onMove = (e: React.MouseEvent) => {
@@ -190,11 +190,12 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
             {[0.33, 0.66, 1].map((f) => (<line key={f} x1={PADL} y1={g.sy(g.yMax * f)} x2={W - PADR} y2={g.sy(g.yMax * f)} stroke="var(--line)" strokeWidth="1" />))}
 
             {/* CORRECTNESS 4 — nested range fills UNDER the curve (flat, no gradient/glow) */}
-            <path d={g.area90} fill="var(--teal)" fillOpacity="0.08" />
-            <path d={g.area50} fill="var(--teal)" fillOpacity="0.20" />
+            <path d={g.area90} fill={editorial ? '#d8d8d4' : 'var(--teal)'} fillOpacity={editorial ? 0.1 : 0.08} />
+            <path d={g.area50} fill={editorial ? '#d8d8d4' : 'var(--teal)'} fillOpacity={editorial ? 0.24 : 0.20} />
             <path d={g.areaDownside} fill="var(--red)" fillOpacity="0.28" />
+            {editorial ? <path d={g.areaUpside} fill="var(--blue)" fillOpacity="0.16" /> : null}
             {/* flat 2px stroke, no glow (item 5) */}
-            <path d={g.line} fill="none" stroke="var(--teal)" strokeWidth="2" strokeLinejoin="round" />
+            <path d={g.line} fill="none" stroke={editorial ? '#f1f1ed' : 'var(--teal)'} strokeWidth="2" strokeLinejoin="round" />
 
             {/* range caliper */}
             <g className="mono">
@@ -238,8 +239,8 @@ export default function DistributionCurve({ v2, snapshot }: { v2: any; snapshot?
           </svg>
 
           <div className="sticker mono" style={{ marginTop: 6, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-            <span><span style={{ color: 'var(--teal)' }}>▉</span> 50% range {kUsd(g.p25)}–{kUsd(g.p75)}</span>
-            <span style={{ opacity: 0.7 }}><span style={{ color: 'var(--teal)' }}>▂</span> 90% {kUsd(g.p05)}–{kUsd(g.p95)}</span>
+            <span><span style={{ color: editorial ? '#d8d8d4' : 'var(--teal)' }}>▉</span> 50% range {kUsd(g.p25)}–{kUsd(g.p75)}</span>
+            <span style={{ opacity: 0.7 }}><span style={{ color: editorial ? '#d8d8d4' : 'var(--teal)' }}>▂</span> 90% {kUsd(g.p05)}–{kUsd(g.p95)}</span>
             <span><span style={{ color: 'var(--red)' }}>▉</span> 1σ reference downside {g.downsideX == null ? 'unavailable' : <>&lt;{kUsd(g.downsideX)}</>}</span>
             <span style={{ marginLeft: 'auto' }}>skew {(out?.skew5 ?? 0) >= 0 ? '+' : ''}{num((out?.skew5 ?? 0) * 100, 1)}pp · hover for P(≥ price)</span>
           </div>

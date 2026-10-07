@@ -329,7 +329,7 @@ export default function Dashboard() {
   return (
     <>
       {navOpen ? <button className="nav-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} /> : null}
-      <nav className={'sidebar' + (navOpen ? ' open' : '')} aria-label="Analytics navigation">
+      <nav className={'sidebar editorial-nav' + (navOpen ? ' open' : '')} aria-label="Analytics navigation">
         <div className="side-brand"><span className="brand-word">IMPLIED<span>.</span></span></div>
         <div className="side-product">What prediction markets imply.</div>
         <div className="nav-group">
@@ -367,7 +367,7 @@ export default function Dashboard() {
       </nav>
 
       <div className="content">
-        <header className="topbar">
+        <header className="topbar editorial-nav">
           <button className="mobile-nav" onClick={() => setNavOpen(true)} aria-label="Open navigation">☰</button>
           <div className="asset-tabs" aria-label="Asset selector">
             {ASSETS.map((a) => (
@@ -382,7 +382,7 @@ export default function Dashboard() {
           <button className={'settings-button' + (view === 'settings' ? ' active' : '')} onClick={() => pickView('settings')} aria-label="Open settings" aria-pressed={view === 'settings'}>⚙</button>
         </header>
 
-        <div className="context-bar">
+        <div className="context-bar editorial-nav">
           <label className="context-series">
             <span>Settlement</span>
             <select value={selectedSeries} onChange={(e) => pickSeries(e.target.value)} disabled={!exactSeries.length}>
@@ -399,7 +399,7 @@ export default function Dashboard() {
         </div> : null}
         {loading && !ad.dashboardBundle ? <div className="system-banner loading" role="status"><div><strong>Loading measurements</strong><span>Connecting to the canonical dashboard API…</span></div></div> : null}
 
-        <main>
+        <main className="overview-theme">
           <div className="page-heading">
             <div><div className="page-kicker">{asset}{activeSubsection ? ` · ${page.title}` : ''}</div><h1>{activeSubsection?.label || page.title}</h1><p>{page.description}</p></div>
           </div>
@@ -423,14 +423,14 @@ export default function Dashboard() {
               <div className="section-label">PROBABILITY SURFACE</div>
               <div className="panel">
                 <h3>Current Distribution</h3>
-                <DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} />
+                <DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} editorial />
               </div>
             </div>
           </section>
 
           <section className={'view' + (view === 'surface' ? ' active' : '')}>
             {subsection === 'surface-probability' ? <div className="panel dashboard-section-anchor" id="surface-probability"><h3>Probability Above Price</h3><ProbabilitySurface snapshot={ad.distribution} history={ad.distributionHistory} markets={ad.allMarkets || []} /></div> : null}
-            {subsection === 'surface-distribution' ? <div className="panel dashboard-section-anchor" id="surface-distribution"><h3>Probability Distribution</h3><DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} /></div> : null}
+            {subsection === 'surface-distribution' ? <div className="panel dashboard-section-anchor" id="surface-distribution"><h3>Probability Distribution</h3><DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} editorial /></div> : null}
             {subsection === 'surface-term' ? <div className="dashboard-section-anchor" id="surface-term">
               <div className="grid cols-2">
                 <div className="panel"><h3>Distribution History</h3><DistributionHistoryChart history={ad.distributionHistory} /></div>
