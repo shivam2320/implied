@@ -21,3 +21,5 @@ coverage/
 monitoring/.env
 
 research/
+
+motion/
