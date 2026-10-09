@@ -32,7 +32,7 @@ export function renderSnapshotStats(s: any): string {
       stat('P(finish > spot)', num(p, 1) + '%', `${escapeHtml(s.bucket)} terminal distribution`, pColor) +
       stat('50% expected range', `${usd(s.expected_range_50?.low)}–${usd(s.expected_range_50?.high)}`, 'P25–P75') +
       stat('90% expected range', `${usd(s.expected_range_90?.low)}–${usd(s.expected_range_90?.high)}`, 'P05–P95') +
-      stat('Implied dispersion', s.annualized_dispersion == null ? '—' : num(s.annualized_dispersion * 100, 1) + '%', 'annualized crowd width', 'purple')
+      stat('Implied uncertainty', s.annualized_dispersion == null ? '—' : num(s.annualized_dispersion * 100, 1) + '%', 'annualized expected price uncertainty')
     );
   }
   return stat('Market outlook', 'Unavailable', 'No settlement data is currently available');
@@ -81,7 +81,6 @@ export function renderHolderSummary(h: any): string {
     ${card('Large-holder allocation', largeTotal > 0 ? `${num((topLarge.largeAum / largeTotal) * 100, 1)}% ${topLarge.label}` : '—', `${usd(largeTotal)} large-holder AUM`, topLarge.tone)}
     ${card('Holder smart score', topSmart ? `${topSmart.label} ${num(topSmart.smart_score, 1)}/100` : '—', topSmart ? `${num(topSmart.smart_score_coverage_pct || 0, 1)}% of ${topSmart.label} AUM scored` : 'insufficient closed-position history', 'smart')}
     ${card('Top-five concentration', topFiveShare == null ? '—' : `${num(topFiveShare * 100, 1)}%`, 'share of covered AUM in listed top positions')}
-    ${card('Snapshot freshness', 'Fresh', h.captured_at ? `captured ${new Date(h.captured_at).toLocaleString()}` : 'valid capture time')}
   </div><div class="sticker muted" style="margin-top:8px">Wallet size describes source cohorts; it does not establish information advantage.</div>`;
 }
 
@@ -153,17 +152,27 @@ export function renderInputAudit(bundle: any): string {
   const markets = bundle?.raw_markets || [];
   const constraints = bundle?.raw_chain_provenance?.fit_input_provenance?.constraints || [];
   const included = new Set(constraints.map((constraint: any) => constraint.market_id));
+  const marketsById = new Map(markets.map((market: any) => [market.id, market]));
   const counts = markets.reduce((acc: any, market: any) => {
     const key = included.has(market.id) ? 'included' : !market.executable_quote ? 'no_book' : market.status !== 'OPEN' ? 'inactive' : 'excluded';
     acc[key] = (acc[key] || 0) + 1;
     return acc;
   }, {});
+  const usedRows = constraints.map((constraint: any) => {
+    const market: any = marketsById.get(constraint.market_id);
+    const strikes = Array.isArray(constraint.strikes) ? constraint.strikes.map((strike: number) => usd(strike)).join('–') : '—';
+    const probability = constraint.native_probability == null ? '—' : `${num(constraint.native_probability * 100, 1)}%`;
+    return `<tr><td style="text-align:left;white-space:normal">${market?.title ? escapeHtml(market.title) : 'Market details unavailable'}</td><td>${hz(constraint.kind || market?.market_type || '—')}</td><td class="mono">${strikes}</td><td class="mono">${probability}</td></tr>`;
+  }).join('');
   return `<div class="cards compact-cards">
     <div class="card"><div class="k">Included inputs</div><div class="v green">${counts.included || 0}</div><div class="s">persisted constraints in selected fit</div></div>
     <div class="card"><div class="k">Not selected</div><div class="v ${counts.excluded ? 'gold' : ''}">${counts.excluded || 0}</div><div class="s">current contracts with books but no selected input</div></div>
     <div class="card"><div class="k">No executable book</div><div class="v ${counts.no_book ? 'gold' : ''}">${counts.no_book || 0}</div><div class="s">no two-sided CLOB snapshot</div></div>
     <div class="card"><div class="k">Unmatched fit IDs</div><div class="v ${bundle?.raw_chain_provenance?.unmatched_fit_input_market_ids?.length ? 'red' : 'green'}">${bundle?.raw_chain_provenance?.unmatched_fit_input_market_ids?.length || 0}</div><div class="s">persisted constraints without a current contract row</div></div>
-  </div><div class="chain-footnote">Detailed classifier rejection reasons are listed below. A current quote is never substituted for the immutable fitted input.</div>`;
+  </div>
+  <div class="section-label" style="margin-top:18px">MARKETS USED IN THIS FIT</div>
+  ${usedRows ? `<div class="table-scroll"><table><tr><th>Market</th><th>Input type</th><th>Threshold</th><th>Market probability</th></tr><tbody>${usedRows}</tbody></table></div>` : '<div class="empty">No markets were included in the selected fit</div>'}
+  <div class="chain-footnote">These are the persisted market inputs used to calculate the selected settlement distribution.</div>`;
 }
 
 export function renderDebiasHealth(v: any): string {
@@ -254,14 +263,29 @@ export function renderCanonicalCliffs(levels: any[]): string {
     ...(w.cliffs || []).map((c: any) => ({ ...c, bucket: w.bucket })),
     ...(w.barrier_cliffs || []).map((c: any) => ({ ...c, bucket: w.bucket })),
   ]).sort((a: any, b: any) => (b.strength || 0) - (a.strength || 0));
-  if (!rows.length) return '<div class="empty">No probability change clears the configured mass-and-density threshold</div>';
-  return `<table><tr><th>Settlement</th><th>Basis / event</th><th>Side</th><th>Span</th><th>Δ probability</th><th>Density</th><th>Fit agreement</th></tr><tbody>${rows.slice(0, 16).map((c: any) => `<tr>
-    <td style="text-align:left">${hz(c.bucket)}<div class="sticker">${new Date(c.expiry_date).toLocaleDateString()}</div></td>
-    <td style="text-align:left"><span class="provenance ${c.basis === 'barrier' ? 'observed' : 'derived'}">${c.basis}</span><div class="sticker">${hz(c.event)}</div></td>
-    <td><span class="pill ${c.type === 'SUPPORT' ? 'up' : 'down'}">${hz(c.type)}</span></td>
-    <td class="mono">${usd(c.span?.[0])}–${usd(c.span?.[1])}</td><td class="mono">${num(c.magnitude * 100, 1)}pp</td><td class="mono">${num(c.strength, 1)}</td>
-    <td class="mono">${c.fit_agreement == null ? '—' : num(c.fit_agreement * 100, 0) + '%'}</td></tr>`).join('')}</tbody></table>
-    <div class="sticker" style="margin-top:8px">Terminal mass and path-min/path-max probability changes are never pooled. Descriptive concentration only.</div>`;
+  if (!rows.length) return '<div class="empty">No unusually concentrated probability range is present for this settlement</div>';
+  const shortDate = (value: string) => {
+    const date = new Date(value);
+    return `${date.getDate()} ${date.toLocaleString('en', { month: 'short' })}`;
+  };
+  return `<div class="probability-concentration-list">${rows.slice(0, 8).map((c: any) => {
+    const low = usd(c.span?.[0]);
+    const high = usd(c.span?.[1]);
+    const change = `${num(c.magnitude * 100, 1)} percentage points`;
+    const terminal = c.basis !== 'barrier';
+    const description = terminal
+      ? `<b>${num(c.magnitude * 100, 1)}%</b> of fitted settlement probability lies inside this price range.`
+      : c.event === 'dip_probability_change'
+        ? `The implied chance of BTC dipping to successive downside levels changes by <b>${change}</b> across this range.`
+        : `The implied chance of BTC reaching successive upside levels changes by <b>${change}</b> across this range.`;
+    return `<article class="probability-concentration-card">
+      <div class="probability-concentration-head"><span>${hz(c.bucket)} · ${shortDate(c.expiry_date)}</span><span>${terminal ? 'Settlement range' : 'Price-path range'}</span></div>
+      <div class="probability-concentration-range mono">${low}–${high}</div>
+      <p>${description}</p>
+      <div class="probability-concentration-focus">Largest probability change near <b class="mono">${usd(c.strike)}</b></div>
+    </article>`;
+  }).join('')}</div>
+  <div class="sticker muted" style="margin-top:10px">These ranges show where probability changes most sharply. They are not guaranteed price boundaries or trading signals.</div>`;
 }
 
 export function renderRepricing(rows: any[]): string {
@@ -332,7 +356,7 @@ export function renderDistributionShift(v: any): string {
     <td class="mono ${cls(window.rate_pct_per_day)}">${signed(window.rate_pct_per_day, '%/d')}</td>
     <td>${window.status === 'available' ? '<span class="pill up">available</span>' : `<span class="pill flat">${hz(window.reason_code)}</span>`}</td>
   </tr>`).join('');
-  return `<div style="margin-bottom:10px"><span class="provenance derived">derived</span><span class="sticker">${escapeHtml(v.series_id)} · settles ${new Date(v.expires_at).toLocaleString()}</span></div>
+  return `<div class="sticker" style="margin-bottom:10px">Changes for the ${new Date(v.expires_at).toLocaleString()} settlement</div>
     <div class="metric-grid compact-grid"><div class="card"><div class="k">Median now</div><div class="v">${usd(windows[0]?.median_now)}</div><div class="s">observed ${new Date(v.observed_at).toLocaleString()}</div></div></div>
     <table><tr><th>Window</th><th>Baseline timestamp</th><th>Median then</th><th>Change</th><th>Daily rate</th><th>Availability</th></tr><tbody>${rows}</tbody></table>
     <div class="sticker muted" style="margin-top:8px">${escapeHtml(v.provenance?.baseline_rule || '')}</div>`;
@@ -498,7 +522,6 @@ export function renderHolders(h: any): string {
     <div class="cards holder-metrics">${cohortCards.map((cohort) => metric(`${cohort.label} allocation`, cohort.leaderShare == null ? 'No positions' : `${num(cohort.leaderShare * 100, 1)}% ${escapeHtml(cohort.leader.name)}`, `${usd(cohort.total)} covered ${cohort.label.toLowerCase()} AUM`, cohort.leaderShare == null ? 'muted' : '')).join('')}${ws.map((outcome: any) => metric(`${escapeHtml(outcome.name)} smart score`, outcome.smart_score == null ? 'Unavailable' : `${num(outcome.smart_score, 1)}/100`, outcome.smart_score == null ? 'insufficient prior closed-position history' : `${num(outcome.smart_score_coverage_pct || 0, 1)}% of ${escapeHtml(outcome.name)} AUM scored`, outcome.tone === 'up' ? 'green' : outcome.tone === 'down' ? 'red' : '')).join('')}</div>
     <div class="sticker" style="margin:12px 0 4px"><span class="provenance observed">observed</span>SIZE MIX WITHIN EACH OUTCOME — W whale · D dolphin · S shrimp</div>
     ${comp}
-    <div class="holder-history-note"><b>Accumulation &amp; exits:</b> not shown until historical wallet quantities are stored; AUM changes alone can be price-driven.</div>
     <div class="section-label" style="margin-top:18px">CONCENTRATION</div>
     <div class="cards holder-metrics">${metric('Top-one share', topOneShare == null ? '—' : num(topOneShare * 100, 1) + '%', 'share of covered AUM in largest listed position')}${metric('Top-five share', topFiveShare == null ? '—' : num(topFiveShare * 100, 1) + '%', 'listed positions; wallets are not deduplicated')}${metric('Listed-position HHI', listedHhi == null ? '—' : num(listedHhi, 3), 'concentration among displayed positions only')}</div>
     <div class="section-label" style="margin-top:18px">TOP HOLDERS</div>
@@ -546,17 +569,7 @@ export function renderFlow(f: any): string {
     <td class="mono ${cls(r.beliefFlow)}">${r.beliefFlow >= 0 ? '+' : ''}${num(r.beliefFlow, 1)}</td>
     <td class="mono ${cls(r.change24h)}">${r.change24h == null ? '—' : (r.change24h >= 0 ? '+' : '') + num(r.change24h * 100, 1) + 'pt'}</td>
     <td class="mono muted">${num(r.informationVelocity * 100, 2)}</td></tr>`).join('');
-  // by_asset is scoped to the selected asset → show its net / gross / breadth.
-  const a = (f.by_asset || [])[0];
-  const breadth = a
-    ? `<span class="${cls(a.netBeliefFlow)}">net ${a.netBeliefFlow >= 0 ? '+' : ''}${num(a.netBeliefFlow, 1)}</span>` +
-      ` · <span class="muted">gross ${num(a.grossBeliefFlow, 1)}</span>` +
-      (a.flowConcentration != null
-        ? ` · <span class="muted">breadth HHI ${num(a.flowConcentration, 2)}${a.flowConcentration >= 0.4 ? ' (concentrated)' : a.flowConcentration <= 0.15 ? ' (broad)' : ''}, top-3 ${num(a.top3FlowShare * 100, 0)}%</span>`
-        : '')
-    : '';
-  return `<table><tr><th>Market</th><th>Asset</th><th>Belief Flow</th><th>24h Δ</th><th>Velocity/h</th></tr><tbody>${body}</tbody></table>
-    <div class="legend" style="margin-top:8px">${breadth}</div>`;
+  return `<table><tr><th>Market</th><th>Asset</th><th>Belief Flow</th><th>24h Δ</th><th>Velocity/h</th></tr><tbody>${body}</tbody></table>`;
 }
 
 export function renderMarketDisagreements(v2: any, shift: any, holders: any): string {

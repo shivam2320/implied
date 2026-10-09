@@ -79,7 +79,10 @@ export function classifyMarket(title: string, question?: string | null): Classif
   const text = `${title} ${question ?? ''}`.trim();
   const lower = text.toLowerCase();
   const titleLower = title.toLowerCase();
-  const asset = detectAsset(text);
+  // Asset ownership comes from the individual market question only. Shared
+  // event descriptions can mention Bitcoin while describing sibling outcomes
+  // such as Gold or the S&P 500, which must not be assigned to BTC.
+  const asset = detectAsset(title);
 
   // ─── Event / macro / regulation / politics (no price structure) ───────────
   if (/\betf\b/.test(lower) && /(approv|launch|listed|spot)/.test(lower)) {

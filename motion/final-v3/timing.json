@@ -1,0 +1,275 @@
+{
+  "duration": 57.335,
+  "boundaries": [
+    0,
+    2.156304,
+    3.783401,
+    6.423605,
+    12.986939000000008,
+    15.911474000000007,
+    18.924875000000007,
+    20.493446000000006,
+    25.32875200000001,
+    28.17519200000001,
+    33.07705200000001,
+    36.33011300000001,
+    40.55922800000002,
+    44.62101900000002,
+    46.808252000000024,
+    49.220406000000025,
+    52.114738000000045,
+    57.335
+  ],
+  "clips": [
+    {
+      "text": "Everyone watches Bitcoin's price",
+      "start": 0.12,
+      "end": 1.821043,
+      "source_start": 0,
+      "source_end": 1.701043
+    },
+    {
+      "text": "But price is only one number",
+      "start": 2.256304,
+      "end": 3.6034010000000003,
+      "source_start": 2.136304,
+      "source_end": 3.483401
+    },
+    {
+      "text": "And the market is pricing a lot more than one number",
+      "start": 3.883401,
+      "end": 6.2436050000000005,
+      "source_start": 4.200975,
+      "source_end": 6.561179
+    },
+    {
+      "text": "It's pricing $75K",
+      "start": 6.523605,
+      "end": 8.359023999999998,
+      "source_start": 7.135057,
+      "source_end": 8.970476
+    },
+    {
+      "text": "$80K",
+      "start": 8.639024,
+      "end": 9.385985000000002,
+      "source_start": 9.444785,
+      "source_end": 10.191746
+    },
+    {
+      "text": "$82K",
+      "start": 9.665985000000003,
+      "end": 10.621065000000002,
+      "source_start": 10.908503,
+      "source_end": 11.863583
+    },
+    {
+      "text": "Tonight",
+      "start": 10.901065000000003,
+      "end": 11.304852000000004,
+      "source_start": 12.629796,
+      "source_end": 13.033583
+    },
+    {
+      "text": "Friday",
+      "start": 11.584852000000005,
+      "end": 12.005034000000006,
+      "source_start": 13.955306,
+      "source_end": 14.375488
+    },
+    {
+      "text": "Month-end",
+      "start": 12.285034000000007,
+      "end": 12.806939000000007,
+      "source_start": 15.143991,
+      "source_end": 15.665896
+    },
+    {
+      "text": "The problem is",
+      "start": 13.086939000000008,
+      "end": 13.885646000000008,
+      "source_start": 16.722812,
+      "source_end": 17.521519
+    },
+    {
+      "text": "those odds are scattered everywhere",
+      "start": 14.270408000000007,
+      "end": 15.731474000000006,
+      "source_start": 17.906281,
+      "source_end": 19.367347
+    },
+    {
+      "text": "We wanted to see the market's view of Bitcoin as one thing",
+      "start": 16.011474000000007,
+      "end": 18.744875000000008,
+      "source_start": 20.510703,
+      "source_end": 23.244104
+    },
+    {
+      "text": "So we built Implied",
+      "start": 19.02487500000001,
+      "end": 20.218457000000008,
+      "source_start": 23.75093,
+      "source_end": 24.944512
+    },
+    {
+      "text": "Implied takes compatible prediction markets and turns them into one probability surface",
+      "start": 20.593446000000007,
+      "end": 25.14875200000001,
+      "source_start": 25.319501,
+      "source_end": 29.874807
+    },
+    {
+      "text": "Now $80K isn't a guess",
+      "start": 25.42875200000001,
+      "end": 26.969614000000007,
+      "source_start": 30.448027,
+      "source_end": 31.988889
+    },
+    {
+      "text": "It has odds",
+      "start": 27.249614000000008,
+      "end": 27.99519200000001,
+      "source_start": 32.543628,
+      "source_end": 33.289206
+    },
+    {
+      "text": "You can see the median",
+      "start": 28.27519200000001,
+      "end": 29.195623000000012,
+      "source_start": 33.861927,
+      "source_end": 34.782358
+    },
+    {
+      "text": "The expected range",
+      "start": 29.475623000000013,
+      "end": 30.581995000000013,
+      "source_start": 35.472585,
+      "source_end": 36.578957
+    },
+    {
+      "text": "The tails",
+      "start": 30.861995000000014,
+      "end": 31.46185900000001,
+      "source_start": 37.219728,
+      "source_end": 37.819592
+    },
+    {
+      "text": "Any price you care about",
+      "start": 31.741859000000012,
+      "end": 32.89705200000001,
+      "source_start": 38.793356,
+      "source_end": 39.948549
+    },
+    {
+      "text": "And when the market changes",
+      "start": 33.17705200000001,
+      "end": 34.334444000000005,
+      "source_start": 41.033039,
+      "source_end": 42.190431
+    },
+    {
+      "text": "you can see exactly what changed",
+      "start": 34.597505000000005,
+      "end": 36.15011300000001,
+      "source_start": 42.453492,
+      "source_end": 44.0061
+    },
+    {
+      "text": "Did expectations move higher?",
+      "start": 36.43011300000001,
+      "end": 37.84281100000001,
+      "source_start": 45.10644,
+      "source_end": 46.519138
+    },
+    {
+      "text": "Did downside widen?",
+      "start": 38.12281100000001,
+      "end": 39.22653000000002,
+      "source_start": 47.403583,
+      "source_end": 48.507302
+    },
+    {
+      "text": "What repriced?",
+      "start": 39.50653000000002,
+      "end": 40.37922800000002,
+      "source_start": 49.470771,
+      "source_end": 50.343469
+    },
+    {
+      "text": "You can even see where capital is positioned",
+      "start": 40.65922800000002,
+      "end": 42.57503300000002,
+      "source_start": 51.184717,
+      "source_end": 53.100522
+    },
+    {
+      "text": "and where different holders disagree",
+      "start": 42.91330900000002,
+      "end": 44.44101900000002,
+      "source_start": 53.438798,
+      "source_end": 54.966508
+    },
+    {
+      "text": "Because watching price tells you what happened",
+      "start": 44.72101900000002,
+      "end": 46.628252000000025,
+      "source_start": 55.954989,
+      "source_end": 57.862222
+    },
+    {
+      "text": "We want to know what the market is pricing next",
+      "start": 46.908252000000026,
+      "end": 49.040406000000026,
+      "source_start": 58.928549,
+      "source_end": 61.060703
+    },
+    {
+      "text": "Price is a point",
+      "start": 49.32040600000003,
+      "end": 50.06582600000002,
+      "source_start": 62.136825,
+      "source_end": 62.882245
+    },
+    {
+      "text": "The market",
+      "start": 50.345826000000024,
+      "end": 50.75587200000003,
+      "source_start": 63.992358,
+      "source_end": 64.402404
+    },
+    {
+      "text": "is a distribution",
+      "start": 51.03587200000003,
+      "end": 51.934738000000046,
+      "source_start": 64.867483,
+      "source_end": 65.766349
+    },
+    {
+      "text": "Implied",
+      "start": 52.21473800000005,
+      "end": 52.74861500000005,
+      "source_start": 66.314354,
+      "source_end": 66.848231
+    },
+    {
+      "text": "See the odds behind",
+      "start": 53.18487400000006,
+      "end": 54.533286000000054,
+      "source_start": 67.28449,
+      "source_end": 68.632902
+    },
+    {
+      "text": "Bitcoin",
+      "start": 54.86555400000005,
+      "end": 55.63473800000005,
+      "source_start": 68.96517,
+      "source_end": 69.734354
+    }
+  ],
+  "voice_id": "DtQLDxHbTiQTpVVanTy1",
+  "generation_id": "wksejfkO6yhveOcsVlYL",
+  "original_duration": 70.0778231292517,
+  "pause_seconds_removed": 14.219615999999952,
+  "audio_duration": 55.83473922902494
+}

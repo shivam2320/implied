@@ -113,10 +113,10 @@ export default function LevelsHeatmap({ lv, asset }: { lv: any; asset: string })
     const queue = (price: number, color: string, width: 1 | 2, style: LineStyle, title: string, kind: OverlayLine['kind']) =>
       overlays.push({ price, color, width, style, title, kind });
 
-    (w.support || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Finish above · ${num(l.certainty * 100, 0)}%`, 'event'));
-    (w.resistance || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Finish below · ${num(l.certainty * 100, 0)}%`, 'event'));
-    (w.barrier_support || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Dashed, `No dip to · ${num(l.certainty * 100, 0)}%`, 'event'));
-    (w.barrier_resistance || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Dashed, `Not reach · ${num(l.certainty * 100, 0)}%`, 'event'));
+    (w.support || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Support · ${num(l.certainty * 100, 0)}%`, 'event'));
+    (w.resistance || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Solid, `Resistance · ${num(l.certainty * 100, 0)}%`, 'event'));
+    (w.barrier_support || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Dashed, `Barrier support · ${num(l.certainty * 100, 0)}%`, 'event'));
+    (w.barrier_resistance || []).forEach((l: Level) => queue(l.price, TIER_COLOR[l.strength] || '#f5c518', 2, LineStyle.Dashed, `Barrier resistance · ${num(l.certainty * 100, 0)}%`, 'event'));
     // expected-range band edges (dotted, faint, labelled)
     (['decent', 'strong', 'very_strong'] as const).forEach((k) => {
       const b = (canonical ? w.range_bands : w.range)?.[k];

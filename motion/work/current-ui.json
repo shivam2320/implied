@@ -1,0 +1,46 @@
+{
+  "overview": {
+    "title": "Market Overview",
+    "panels": [
+      "What Changed",
+      "Holder Snapshot",
+      "Current Distribution"
+    ]
+  },
+  "distribution": {
+    "title": "Distribution",
+    "panels": [
+      "Probability Distribution"
+    ]
+  },
+  "threshold": {
+    "title": "Probability above price",
+    "panels": [
+      "Probability Above Price"
+    ],
+    "result": "97.4%\nprobability of finishing above $80,000"
+  },
+  "history": {
+    "title": "Term structure",
+    "panels": [
+      "Distribution History",
+      "Implied Term Structure median · 50/90% ranges · P↑",
+      "Term Structure Detail"
+    ]
+  },
+  "holders": {
+    "title": "Holder Positioning",
+    "panels": [
+      "Holder Positions"
+    ]
+  },
+  "repricing": {
+    "title": "Market changes",
+    "panels": [
+      "Change Summary",
+      "Strike / Settlement Heatmap all open BTC markets · probability-point change",
+      "Distribution History",
+      "Largest Movers all open BTC markets"
+    ]
+  }
+}

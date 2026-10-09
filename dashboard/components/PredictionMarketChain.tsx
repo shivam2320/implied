@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { num, usd } from '@/lib/format';
 
 type Mode = 'terminal' | 'barrier' | 'ranges' | 'directional' | 'all';
@@ -52,6 +52,31 @@ function monotonicFit(values: number[], weights: number[]): number[] {
 export default function PredictionMarketChain({ markets, spot, expiresAt, distribution }: { markets: any[]; spot?: number | null; expiresAt?: string | null; distribution?: any }) {
   const [mode, setMode] = useState<Mode>('terminal');
   const [detail, setDetail] = useState<any>(null);
+  const detailCloseRef = useRef<HTMLButtonElement>(null);
+  const detailTriggerRef = useRef<HTMLElement | null>(null);
+  const closeDetail = () => {
+    setDetail(null);
+    requestAnimationFrame(() => detailTriggerRef.current?.focus());
+  };
+  const openDetail = (value: any, trigger: HTMLElement) => {
+    if (!value) return;
+    detailTriggerRef.current = trigger;
+    setDetail(value);
+  };
+  const onRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>, value: any) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    openDetail(value, event.currentTarget);
+  };
+  useEffect(() => {
+    if (!detail) return;
+    detailCloseRef.current?.focus();
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') closeDetail();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [detail]);
   const typed = useMemo(() => (markets || []).filter((m) => {
     if (mode === 'terminal') return m.market_type === 'HIT_PRICE' && m.structure?.basis === 'terminal' && Number.isFinite(m.structure?.strike);
     if (mode === 'barrier') return m.market_type === 'HIT_PRICE' && m.structure?.basis === 'touch' && Number.isFinite(m.structure?.strike);
@@ -113,7 +138,7 @@ export default function PredictionMarketChain({ markets, spot, expiresAt, distri
         const dist = spot ? (p.strike / spot - 1) * 100 : null;
         const thin = marketDepth(source) < 1_000;
         const inactive = (source?.volume_usd || 0) <= 0;
-        return <tr key={p.strike} className={(thin ? 'chain-thin ' : '') + 'click'} onClick={() => setDetail(source)}>
+        return <tr key={p.strike} className={(thin ? 'chain-thin ' : '') + 'click'} role={source ? 'button' : undefined} tabIndex={source ? 0 : undefined} onClick={(event) => openDetail(source, event.currentTarget)} onKeyDown={(event) => onRowKeyDown(event, source)}>
           {optionalProb(marketProbability(p.touchDown), 'down')}
           {optionalProb(p.rawTerminalBelow, 'down')}
           {optionalProb(p.fittedTerminalBelow, 'down')}
@@ -129,13 +154,13 @@ export default function PredictionMarketChain({ markets, spot, expiresAt, distri
       : <table><thead><tr><th>Market</th><th>Type</th><th>CLOB mid</th><th>Bid / ask</th><th>Depth ±1¢</th><th>Current quote</th><th>Fit input</th><th>Volume</th><th>Exact settlement</th></tr></thead><tbody>{rows.map((m) => {
         const q = m.executable_quote;
         const fit = m.selected_fit_input;
-        return <tr key={m.id} className="click" onClick={() => setDetail(m)}><td style={{ textAlign: 'left', whiteSpace: 'normal', minWidth: 260 }}>{m.title}</td><td>{m.market_type}<small>{m.structure?.basis || 'semantics unavailable'}</small></td><td className="mono">{q ? num(q.midpoint * 100, 1) + '%' : '—'}</td><td className="mono">{q ? `${num(q.best_bid * 100, 1)} / ${num(q.best_ask * 100, 1)}` : '—'}</td><td className="mono">{q ? shortMoney(q.depth_within_1c_usd) : '—'}</td><td className="mono">{timeLabel(q?.observed_at)}<small>{ageLabel(q?.observed_at)}</small></td><td className="mono">{fit ? `${num(fit.fit_probability_debiased * 100, 1)}%` : '—'}<small>{fit ? `${fit.kind} · ${timeLabel(fit.quote_observed_at)}` : 'not used / unavailable'}</small></td><td className="mono">{shortMoney(m.volume_usd)}</td><td>{m.expires_at ? exactExpiryLabel(m.expires_at) : '—'}</td></tr>;
+        return <tr key={m.id} className="click" role="button" tabIndex={0} onClick={(event) => openDetail(m, event.currentTarget)} onKeyDown={(event) => onRowKeyDown(event, m)}><td style={{ textAlign: 'left', whiteSpace: 'normal', minWidth: 260 }}>{m.title}</td><td>{m.market_type}<small>{m.structure?.basis || 'semantics unavailable'}</small></td><td className="mono">{q ? num(q.midpoint * 100, 1) + '%' : '—'}</td><td className="mono">{q ? `${num(q.best_bid * 100, 1)} / ${num(q.best_ask * 100, 1)}` : '—'}</td><td className="mono">{q ? shortMoney(q.depth_within_1c_usd) : '—'}</td><td className="mono">{timeLabel(q?.observed_at)}<small>{ageLabel(q?.observed_at)}</small></td><td className="mono">{fit ? `${num(fit.fit_probability_debiased * 100, 1)}%` : '—'}<small>{fit ? `${fit.kind} · ${timeLabel(fit.quote_observed_at)}` : 'not used / unavailable'}</small></td><td className="mono">{shortMoney(m.volume_usd)}</td><td>{m.expires_at ? exactExpiryLabel(m.expires_at) : '—'}</td></tr>;
       })}</tbody></table>}
     </div>}
     {(mode === 'terminal' || mode === 'barrier') && <div className="chain-footnote"><b>Touch</b> means BTC reaches a threshold before expiry. <b>Finish</b> means the settlement price ends beyond it.</div>}
-    {detail ? <aside className="contract-drawer" aria-label="Contract details">
-      <button className="drawer-close" onClick={() => setDetail(null)} aria-label="Close contract details">×</button>
-      <div className="section-label">CONTRACT DETAIL</div><h4>{detail.question || detail.title}</h4>
+    {detail ? <aside className="contract-drawer" aria-labelledby="contract-detail-title">
+      <button ref={detailCloseRef} className="drawer-close" onClick={closeDetail} aria-label="Close contract details">×</button>
+      <div className="section-label">CONTRACT DETAIL</div><h4 id="contract-detail-title">{detail.question || detail.title}</h4>
       <dl>
         <div><dt>Semantics</dt><dd>{detail.structure?.basis || detail.market_type || 'unavailable'} · {detail.structure?.comparator || '—'} {Number.isFinite(detail.structure?.strike) ? usd(detail.structure.strike) : ''}</dd></div>
         <div><dt>Resolution rules</dt><dd>Full rule text is unavailable in the canonical dashboard bundle; no rule is inferred.</dd></div>

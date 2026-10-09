@@ -1,11 +1,11 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { ASSETS, hz, num, sigClass } from '@/lib/format';
-import { api, tryApi, ENV_API_KEY } from '@/lib/api';
+import { api, tryApi } from '@/lib/api';
 import { decorateMetricHelpHtml } from '@/lib/metricHelp';
 import * as P from '@/lib/panels';
 import dynamic from 'next/dynamic';
-import MetricHelpDrawer from './MetricHelp';
+import MetricHelpDrawer, { MetricHelpButton } from './MetricHelp';
 const LevelsHeatmap = dynamic(() => import('./LevelsHeatmap'), { ssr: false });
 const DistributionCurve = dynamic(() => import('./DistributionCurve'), { ssr: false });
 const TermStructureChart = dynamic(() => import('./TermStructureChart'), { ssr: false });
@@ -24,10 +24,11 @@ const NAV: NavItem[] = [
   { v: 'repricing', label: 'Repricing', ic: '⇄' },
   { v: 'holders', label: 'Holder Positioning', ic: '◆' },
   { v: 'quality', label: 'Data Quality', ic: '✓' },
+  { v: 'scenario', label: 'Scenario Lab', ic: '◇' },
 ];
 
+// Experimental pages are temporarily hidden from the public navigation.
 const LABS: NavItem[] = [
-  { v: 'scenario', label: 'Scenario Lab', ic: '◇', badge: 'LAB' },
   { v: 'featured', label: 'Featured Metrics', ic: '✦' },
   { v: 'narratives', label: 'Narratives', ic: '❝' },
   { v: 'live', label: 'Live Measurements', ic: '≈', badge: 'LIVE' },
@@ -47,12 +48,8 @@ const SUBSECTIONS: Record<string, Subsection[]> = {
     { id: 'repricing-flow', label: 'Flow & trend changes' },
   ],
   quality: [
-    { id: 'quality-availability', label: 'Availability' },
-    { id: 'quality-fit', label: 'Fit diagnostics' },
-    { id: 'quality-inputs', label: 'Input audit' },
-    { id: 'quality-calibration', label: 'Calibration' },
-    { id: 'quality-transform', label: 'Probability transform' },
-    { id: 'quality-methodology', label: 'Methodology' },
+    { id: 'quality-status', label: 'Current status' },
+    { id: 'quality-calibration', label: 'Historical calibration' },
   ],
 };
 
@@ -68,10 +65,9 @@ const VIEW_META: Record<string, { title: string; description: string }> = {
   disagreements: { title: 'Measurement Disagreements', description: 'Compare market prices, model probabilities and holder positioning.' },
   narratives: { title: 'Narratives', description: 'Track themes across prediction markets.' },
   live: { title: 'Live Measurements', description: 'A realtime feed of market and distribution changes.' },
-  settings: { title: 'Settings', description: 'Dashboard connection preferences.' },
 };
 
-const VALID_VIEWS = new Set([...NAV.map((item) => item.v), ...LABS.map((item) => item.v), 'settings']);
+const VALID_VIEWS = new Set([...NAV.map((item) => item.v), ...LABS.map((item) => item.v)]);
 const LEGACY_VIEW_MAP: Record<string, string> = {
   distribution: 'surface', levels: 'surface', sentiment: 'surface',
   chain: 'ladder', flow: 'repricing', health: 'quality', cross: 'overview',
@@ -80,6 +76,30 @@ const LEGACY_VIEW_MAP: Record<string, string> = {
 const H = ({ html, className }: { html: string; className?: string }) => (
   <div className={className} dangerouslySetInnerHTML={{ __html: decorateMetricHelpHtml(html) }} />
 );
+
+const SurfaceGuide = ({ kind }: { kind: 'probability' | 'distribution' }) => {
+  const probability = kind === 'probability';
+  return <article className="surface-guide">
+    <h3>{probability ? 'How to read probability above price' : 'How to read the distribution'}</h3>
+    <div className="surface-guide-grid">
+      <section><h4>What it shows</h4><p>{probability
+        ? 'For every price on the horizontal axis, the curve shows the market-implied chance that BTC will finish at or above that price on the selected settlement date. It is about the final settlement price—not whether BTC touches that level beforehand.'
+        : 'This is the market-implied probability distribution for BTC at the selected settlement time. It shows the full range of possible outcomes, where they are centered and how widely uncertainty is spread around that center.'}</p></section>
+      <section><h4>How it is calculated</h4><p>{probability
+        ? 'Compatible Polymarket contracts for the same settlement are normalized into “finish above” probabilities and fitted into one continuous, decreasing curve. Green dots are raw terminal-market quotes. Touch, reach and other path-dependent contracts are excluded because they answer a different question.'
+        : 'Compatible exact-settlement Polymarket contracts are combined into a fitted two-regime log-normal distribution. The fit turns separate strike probabilities into one continuous view while keeping the probabilities internally consistent across price levels.'}</p></section>
+      <section><h4>How to read it</h4><p>{probability
+        ? 'Pick a BTC price on the horizontal axis and follow it up to the curve; the vertical axis gives the chance of settling above it. Lower thresholds normally have higher probabilities. A rightward shift in an older-versus-current overlay means the market has moved toward higher settlement prices; a steeper section means probability is concentrated in a narrower price region.'
+        : 'The median divides the distribution in half: 50% of outcomes lie below it and 50% above. The 50% range contains the central half of outcomes, while the 90% range contains most outcomes. Curve height shows relative concentration, but probability is the area under the curve. The red area highlights the realized-volatility downside region.'}</p></section>
+      <section><h4>How it can be used</h4><p>{probability
+        ? 'Use it to compare odds across strikes, estimate the probability of a custom settlement level, track how expectations are repricing and identify raw contracts that sit away from the fitted curve. Comparing expiries can also show how expectations change with time.'
+        : 'Use it to compare the market’s expected center, uncertainty and downside balance across settlement dates or through time. The ranges can support scenario analysis and hedging research, while changes in shape can reveal widening uncertainty or asymmetric tail risk.'}</p></section>
+    </div>
+    <p className="surface-guide-note">{probability
+      ? 'Important: this is a fitted estimate from available market prices. It can change with liquidity and new quotes, and it does not describe the path BTC may take before settlement or provide a trading recommendation.'
+      : 'Support means the fitted probability of finishing above that level; resistance means the fitted probability of finishing below that level. These are distribution boundaries, not predictions that price will reverse there or trading signals.'}</p>
+  </article>;
+};
 
 type Ev = { id: string; ts: string; event: string; who: string; extra: string };
 type RequestSpec = [key: string, path: string];
@@ -98,8 +118,6 @@ export default function Dashboard() {
   const [asset, setAsset] = useState('BTC');
   const [view, setView] = useState('overview');
   const [seriesId, setSeriesId] = useState('');
-  const [apiKey, setApiKey] = useState(ENV_API_KEY);
-  const [keyDraft, setKeyDraft] = useState(ENV_API_KEY);
   const [updated, setUpdated] = useState('—');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<{ status?: number; message: string } | null>(null);
@@ -108,7 +126,6 @@ export default function Dashboard() {
   const [ad, setAd] = useState<any>({});
   const [refreshTick, setRefreshTick] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
-  const [labsOpen, setLabsOpen] = useState(false);
   const [openNav, setOpenNav] = useState<string | null>(null);
   const [subsection, setSubsection] = useState('');
   const [timeWindow, setTimeWindow] = useState<'1h' | '4h' | '24h' | '7d'>('4h');
@@ -130,11 +147,7 @@ export default function Dashboard() {
     setOpenNav(availableSections.length ? resolvedView : null);
     setSeriesId(requestedSeries.startsWith('BTC:') ? requestedSeries : '');
     if (requestedWindow === '1h' || requestedWindow === '4h' || requestedWindow === '24h' || requestedWindow === '7d') setTimeWindow(requestedWindow);
-    setLabsOpen(LABS.some((item) => item.v === requestedView));
     localStorage.setItem('imp_asset', 'BTC');
-    const k = localStorage.getItem('imp_key') || ENV_API_KEY;
-    setApiKey(k);
-    setKeyDraft(k);
   }, []);
 
   const sq = useMemo(() => (seriesId ? `?series_id=${encodeURIComponent(seriesId)}` : ''), [seriesId]);
@@ -161,8 +174,6 @@ export default function Dashboard() {
         else if (view === 'narratives') gdSpecs.push(['narratives', '/narratives'], ['narrativeHeatmap', '/narratives/heatmap']);
         else if (view === 'quality') adSpecs.push(
           ['modelHealth', `/assets/${a}/model-health`], ['levelHealth', `/assets/${a}/level-health`],
-          ['productionHealth', '/model/production-health'], ['classificationAudit', `/model/classification-audit?asset=${a}`],
-          ['debiasHealth', '/model/debias-health'],
         );
         const bundlePath = `/assets/${a}/dashboard${sq ? `${sq}&limit=120` : '?limit=120'}`;
         const [dashboardBundle, nextAd, nextGd] = await Promise.all([
@@ -202,7 +213,7 @@ export default function Dashboard() {
         if (!alive || controller.signal.aborted || error?.name === 'AbortError') return;
         const status = typeof error?.status === 'number' ? error.status : undefined;
         const message = status === 401 || status === 403
-          ? 'The dashboard API key is missing or invalid. Update it in Settings.'
+          ? 'The dashboard could not authenticate with the API.'
           : status === 404 && seriesId
             ? 'This settlement is no longer available. Switch to the latest canonical settlement.'
             : status === 429
@@ -219,7 +230,7 @@ export default function Dashboard() {
     void run();
     const id = setInterval(() => void run(), 60_000);
     return () => { alive = false; controller.abort(); clearInterval(id); };
-  }, [asset, view, sq, apiKey, refreshTick]);
+  }, [asset, view, sq, refreshTick]);
 
   // Realtime events are invalidation hints and a descriptive event tape. Metric
   // values always come from the canonical HTTP bundle above.
@@ -297,7 +308,6 @@ export default function Dashboard() {
     setView(v); setNavOpen(false); localStorage.setItem('imp_view', v);
     setSubsection(nextSection);
     if (SUBSECTIONS[v]?.length) setOpenNav(v);
-    if (LABS.some((item) => item.v === v)) setLabsOpen(true);
     syncLocation(asset, v, seriesId, timeWindow, nextSection);
   };
   const pickSubsection = (parentView: string, id: string) => {
@@ -312,16 +322,14 @@ export default function Dashboard() {
     setTimeWindow(nextWindow);
     syncLocation(asset, view, seriesId, nextWindow);
   };
-  const saveKey = () => { setApiKey(keyDraft.trim()); localStorage.setItem('imp_key', keyDraft.trim()); };
-
   const exactSeries = Array.isArray(ad.dashboardBundle?.series_options) ? ad.dashboardBundle.series_options : [];
   const selectedSeries = seriesId || ad.dashboardBundle?.scope?.series_id || '';
   const page = VIEW_META[view] || VIEW_META.overview;
   const activeSubsection = SUBSECTIONS[view]?.find((item) => item.id === subsection);
   const settlementLabel = (row: any) => `${new Date(row.expires_at).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${hz(row.bucket)} · ${row.market_count} markets`;
-  const Panel = ({ title, tag, html, onClick, className }: { title: string; tag?: string; html: string; onClick?: any; className?: string }) => (
+  const Panel = ({ title, tag, help, html, onClick, className }: { title: string; tag?: string; help?: string; html: string; onClick?: any; className?: string }) => (
     <div className="panel">
-      <h3>{title}{tag ? <span className="tag">{tag}</span> : null}</h3>
+      <h3>{title}{help ? <MetricHelpButton metric={help} /> : null}{tag ? <span className="tag">{tag}</span> : null}</h3>
       <div className={['panel-content', className].filter(Boolean).join(' ')} onClick={onClick} dangerouslySetInnerHTML={{ __html: decorateMetricHelpHtml(html) }} />
     </div>
   );
@@ -350,17 +358,7 @@ export default function Dashboard() {
             </div> : null}
           </div>)}
         </div>
-        <div className="nav-group labs-group">
-          <button className="side-group-toggle" onClick={() => setLabsOpen((open) => !open)} aria-expanded={labsOpen} aria-controls="labs-navigation">
-            <span>Labs</span><span className="group-chevron" aria-hidden="true">{labsOpen ? '−' : '+'}</span>
-          </button>
-          {labsOpen ? <div id="labs-navigation">
-            {LABS.map((item) => <button key={item.v} className={'navitem' + (view === item.v ? ' active' : '')} onClick={() => pickView(item.v)} aria-current={view === item.v ? 'page' : undefined}>
-              <span className="ic">{item.ic}</span><span>{item.label}</span>
-              {item.badge ? <span className="badge">{item.badge}</span> : null}
-            </button>)}
-          </div> : null}
-        </div>
+        {/* Labs are intentionally hidden until the experimental pages are ready for the public dashboard. */}
         <div className="side-foot">
           <div className="side-contract">Measurements only<br />No trade recommendations</div>
         </div>
@@ -379,7 +377,6 @@ export default function Dashboard() {
           <div className="spacer" />
           <div className="updated-at">{updated}</div>
           <button className="refresh-button" onClick={() => setRefreshTick((value) => value + 1)} aria-label="Refresh measurements">↻ <span>Refresh</span></button>
-          <button className={'settings-button' + (view === 'settings' ? ' active' : '')} onClick={() => pickView('settings')} aria-label="Open settings" aria-pressed={view === 'settings'}>⚙</button>
         </header>
 
         <div className="context-bar editorial-nav">
@@ -412,25 +409,25 @@ export default function Dashboard() {
             </section>
 
             <div>
-              <div className="section-label">CHANGE &amp; POSITIONING</div>
-              <div className="grid cols-2">
-                <Panel title="What Changed" html={P.renderDistributionShift(ad.distributionShift)} />
-                <Panel title="Holder Snapshot" html={P.renderHolderSummary(ad.holders)} />
+              <div className="section-label">PROBABILITY SURFACE</div>
+              <div className="panel">
+                <h3>Current Distribution</h3>
+                <DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} editorial showDiagnostics={false} />
               </div>
             </div>
 
             <div>
-              <div className="section-label">PROBABILITY SURFACE</div>
-              <div className="panel">
-                <h3>Current Distribution</h3>
-                <DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} editorial />
+              <div className="section-label">CHANGE &amp; POSITIONING</div>
+              <div className="grid cols-2">
+                <Panel title="What Changed" help="distributionShift" html={P.renderDistributionShift(ad.distributionShift)} />
+                <Panel title="Holder Snapshot" html={P.renderHolderSummary(ad.holders)} />
               </div>
             </div>
           </section>
 
           <section className={'view' + (view === 'surface' ? ' active' : '')}>
-            {subsection === 'surface-probability' ? <div className="panel dashboard-section-anchor" id="surface-probability"><h3>Probability Above Price</h3><ProbabilitySurface snapshot={ad.distribution} history={ad.distributionHistory} markets={ad.allMarkets || []} /></div> : null}
-            {subsection === 'surface-distribution' ? <div className="panel dashboard-section-anchor" id="surface-distribution"><h3>Probability Distribution</h3><DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} editorial /></div> : null}
+            {subsection === 'surface-probability' ? <div className="dashboard-section-anchor" id="surface-probability"><div className="panel"><h3>Probability Above Price</h3><ProbabilitySurface snapshot={ad.distribution} history={ad.distributionHistory} markets={ad.allMarkets || []} /></div><SurfaceGuide kind="probability" /></div> : null}
+            {subsection === 'surface-distribution' ? <div className="dashboard-section-anchor" id="surface-distribution"><div className="panel"><h3>Probability Distribution</h3><DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} editorial showDiagnostics={false} /></div><SurfaceGuide kind="distribution" /></div> : null}
             {subsection === 'surface-term' ? <div className="dashboard-section-anchor" id="surface-term">
               <div className="grid cols-2">
                 <div className="panel"><h3>Distribution History</h3><DistributionHistoryChart history={ad.distributionHistory} /></div>
@@ -453,7 +450,7 @@ export default function Dashboard() {
               <div className="grid cols-2">
                 <Panel title="Levels (detail)" html={P.renderCanonicalLevels(ad.sentimentV2?.levels)} />
                 <Panel title="Outcome Dispersion" html={P.renderDistributionFeatures(ad.marketState)} />
-                <Panel title="Probability Cliffs" html={P.renderCanonicalCliffs(ad.sentimentV2?.levels)} />
+                <Panel title="Probability Concentration" html={P.renderCanonicalCliffs(ad.sentimentV2?.levels)} />
                 <Panel title="Downside Distribution Tail" html={P.renderTail(ad.tail)} />
               </div>
             </div> : null}
@@ -472,7 +469,6 @@ export default function Dashboard() {
               <RepricingWorkspace asset={asset} shift={ad.distributionShift} history={ad.distributionHistory} rows={ad.repricing || []} selectedWindow={timeWindow} onWindowChange={pickTimeWindow} />
             </div> : null}
             {subsection === 'repricing-flow' ? <div className="dashboard-section-anchor" id="repricing-flow">
-              <div className="scope-notice"><strong>Universe boundary</strong><span>The heatmap and movers scan all open {asset} markets. The change summary and distribution history remain tied to the selected exact settlement.</span></div>
               <div className="grid cols-2"><Panel title={`Belief Flow · ${asset}`} tag="Δbelief × capital · 24h" html={P.renderFlow(ad.flow)} /><Panel title="Largest 24h Trend Changes" html={P.renderSurprises(ad.surprises)} /></div>
             </div> : null}
           </section>
@@ -497,30 +493,16 @@ export default function Dashboard() {
           </section>
 
           <section className={'view' + (view === 'quality' ? ' active' : '')}>
-            {subsection === 'quality-availability' ? <div className="dashboard-section-anchor" id="quality-availability">
-              <div className="section-label">CURRENT AVAILABILITY <span>component-level status and reason codes</span></div>
+            {subsection === 'quality-status' ? <div className="dashboard-section-anchor" id="quality-status">
+              <div className="section-label">CURRENT STATUS <span>availability and usable market inputs</span></div>
               <Panel title="Availability" tag="selected exact settlement" html={P.renderCurrentAvailability(ad.dashboardBundle)} />
-            </div> : null}
-            {subsection === 'quality-fit' ? <div className="dashboard-section-anchor" id="quality-fit">
-              <div className="section-label">FIT DIAGNOSTICS <span>identification, coverage, residuals and estimator uncertainty</span></div>
-              <div className="panel"><h3>Current Fit &amp; Coverage <span className="tag">selected exact settlement</span></h3><H className="cards" html={P.renderMarketState(ad.marketState)} /></div>
-            </div> : null}
-            {subsection === 'quality-inputs' ? <div className="dashboard-section-anchor" id="quality-inputs">
-              <div className="section-label">INPUT AUDIT <span>current books remain separate from fitted snapshot inputs</span></div>
-              <Panel title="Selected Input Coverage" tag="included · excluded · missing" html={P.renderInputAudit(ad.dashboardBundle)} />
-              <Panel title="Classification Audit" tag="extraction · eligibility · rejected inputs" html={P.renderClassificationAudit(ad.classificationAudit)} />
-              <Panel title="Production Health" tag="freshness · fit gates · realized-price lag" html={P.renderProductionHealth(ad.productionHealth, asset)} />
+              <Panel title="Market Input Coverage" tag="used · excluded · unavailable" html={P.renderInputAudit(ad.dashboardBundle)} />
             </div> : null}
             {subsection === 'quality-calibration' ? <div className="dashboard-section-anchor" id="quality-calibration">
               <div className="section-label">HISTORICAL CALIBRATION <span>resolved outcomes only</span></div>
               <Panel title="Distribution Calibration" tag="PIT · interval coverage · median calibration" html={P.renderModelHealth(ad.modelHealth)} />
               <Panel title="Level Calibration" tag="declared certainty vs realized support/resistance hold rate" html={P.renderLevelHealth(ad.levelHealth)} />
             </div> : null}
-            {subsection === 'quality-transform' ? <div className="dashboard-section-anchor" id="quality-transform">
-              <div className="section-label">ACTIVE PROBABILITY TRANSFORM <span>runtime model and provenance by tenor</span></div>
-              <Panel title="Debias Model" tag="active beta table · validation status by tenor" html={P.renderDebiasHealth(ad.debiasHealth)} />
-            </div> : null}
-            {subsection === 'quality-methodology' ? <div className="panel methodology"><h3>Methodology &amp; Limitations</h3><p>Implied derives descriptive measurements from Polymarket prices. Fitted distributions depend on market semantics, executable-book quality, model assumptions and exact-settlement coverage. They are not forecasts, expected values, price targets or trading recommendations.</p><p>Passing a statistical gate means the available resolved sample did not reveal a material failure under that gate. It is not proof of calibration. Thin, stale, unidentified or unmatched inputs remain unavailable rather than being filled with nearby contracts.</p></div> : null}
           </section>
 
           <section className={'view' + (view === 'live' ? ' active' : '')}>
@@ -538,16 +520,6 @@ export default function Dashboard() {
             </div>
           </section>
 
-          <section className={'view' + (view === 'settings' ? ' active' : '')}>
-            <div className="panel"><h3>API Key</h3>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                <input className="key" value={keyDraft} onChange={(e) => setKeyDraft(e.target.value)} placeholder="x-api-key" />
-                <button className="primary" onClick={saveKey}>Save &amp; reconnect</button>
-              </div>
-              <div className="sticker" style={{ marginTop: 8 }}>The key defaults to <span className="mono">NEXT_PUBLIC_API_KEY</span> from the deploy env; a value entered here overrides it for this browser.</div>
-              <div className="sticker" style={{ marginTop: 6 }}>API origin is set server-side via <span className="mono">API_ORIGIN</span> (proxied at <span className="mono">/v1</span>).</div>
-            </div>
-          </section>
         </main>
       </div>
       <MetricHelpDrawer />

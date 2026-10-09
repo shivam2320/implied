@@ -2,6 +2,13 @@
 import { useMemo, useState } from 'react';
 import { num, usd, cls } from '@/lib/format';
 
+const settlementDate = (value: string) => {
+  const date = new Date(value);
+  const dayMonthYear = `${date.getDate()} ${date.toLocaleString('en', { month: 'short' })} ${date.getFullYear()}`;
+  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return `${dayMonthYear}, ${time}`;
+};
+
 const W = 720, H = 250, L = 68, R = 18, T = 18, B = 32;
 
 function duration(ms: number) {
@@ -29,7 +36,7 @@ export default function DistributionHistoryChart({ history }: { history: any }) 
   }, []), [source]);
   const seriesControl = histories.length ? <div className="chart-toolbar history-series-control">
     <select className="series-select" value={activeSeries} onChange={(e) => setSeriesPick(e.target.value)} aria-label="Distribution history settlement series">
-      {histories.map((s) => <option key={s.series_id} value={s.series_id}>{s.expires_at ? new Date(s.expires_at).toLocaleString() : 'Unknown settlement'} · {s.bucket} · {s.points?.length ?? 0} snapshots</option>)}
+      {histories.map((s) => <option key={s.series_id} value={s.series_id}>{s.expires_at ? settlementDate(s.expires_at) : 'Unknown settlement'} · {s.bucket} · {s.points?.length ?? 0} snapshots</option>)}
     </select>
   </div> : null;
   if (rows.length < 2) return <>{seriesControl}<div className="empty chart-empty">This exact settlement history is warming up — at least two worker snapshots are required</div></>;
@@ -54,7 +61,7 @@ export default function DistributionHistoryChart({ history }: { history: any }) 
   return <>
     {seriesControl}
     <div className="chart-toolbar">
-      <span>{selected?.expires_at ? <>Settlement <b>{new Date(selected.expires_at).toLocaleString()}</b> · </> : null}displayed window <b className="mono">{duration(elapsed)}</b> · {rows.length} worker snapshots</span>
+      <span>{selected?.expires_at ? <>Settlement <b>{settlementDate(selected.expires_at)}</b> · </> : null}displayed window <b className="mono">{duration(elapsed)}</b> · {rows.length} worker snapshots</span>
       <div className="segmented"><button className={scale === 'range' ? 'on' : ''} onClick={() => setScale('range')}>Full range</button><button className={scale === 'focus' ? 'on' : ''} onClick={() => setScale('focus')}>Median / spot</button></div>
     </div>
     <div className="micro-kpis">

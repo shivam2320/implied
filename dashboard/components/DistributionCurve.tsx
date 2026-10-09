@@ -37,7 +37,7 @@ const kUsd = (x: number) => { const a = Math.abs(x); return a >= 1000 ? '$' + (x
 
 const W = 760, HGT = 320, PADL = 16, PADR = 16, PADT = 48, PADB = 28;
 
-export default function DistributionCurve({ v2, snapshot, editorial = false }: { v2: any; snapshot?: any; editorial?: boolean }) {
+export default function DistributionCurve({ v2, snapshot, editorial = false, showDiagnostics = true }: { v2: any; snapshot?: any; editorial?: boolean; showDiagnostics?: boolean }) {
   const buckets: Bucket[] = v2?.buckets || [];
   const canonical: Bucket | null = snapshot?.distribution?.params ? {
     bucket: snapshot.bucket,
@@ -177,7 +177,7 @@ export default function DistributionCurve({ v2, snapshot, editorial = false }: {
             <Cell k="P(> spot)" help="finishAboveSpot" v={`${num(g.pAbove * 100, 1)}%`} c={g.pAbove >= 0.5 ? 'var(--green)' : 'var(--red)'} />
             <Cell k="Drift" help="drift" v={`${(out?.drift ?? 0) >= 0 ? '+' : ''}${num(out?.drift, 2)}σ`} c={(out?.drift ?? 0) > 0 ? 'var(--green)' : (out?.drift ?? 0) < 0 ? 'var(--red)' : 'var(--muted)'} />
             <Cell
-              k={g.downsideMovePct == null ? '1σ downside P' : `1σ downside P (<-${num(g.downsideMovePct, 1)}%)`}
+              k={g.downsideMovePct == null ? 'Realized-vol downside P' : `Realized-vol downside P (<-${num(g.downsideMovePct, 1)}%)`}
               help="downsideProbability"
               v={g.downsideP == null ? '—' : g.downsideP > 0 && g.downsideP < 0.001 ? '<0.1%' : `${num(g.downsideP * 100, 1)}%`}
               c={(g.downsideP ?? 0) > 0.1 ? 'var(--red)' : 'var(--muted)'}
@@ -241,17 +241,17 @@ export default function DistributionCurve({ v2, snapshot, editorial = false }: {
           <div className="sticker mono" style={{ marginTop: 6, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
             <span><span style={{ color: editorial ? '#d8d8d4' : 'var(--teal)' }}>▉</span> 50% range {kUsd(g.p25)}–{kUsd(g.p75)}</span>
             <span style={{ opacity: 0.7 }}><span style={{ color: editorial ? '#d8d8d4' : 'var(--teal)' }}>▂</span> 90% {kUsd(g.p05)}–{kUsd(g.p95)}</span>
-            <span><span style={{ color: 'var(--red)' }}>▉</span> 1σ reference downside {g.downsideX == null ? 'unavailable' : <>&lt;{kUsd(g.downsideX)}</>}</span>
+            <span><span style={{ color: 'var(--red)' }}>▉</span> 1σ realized-vol downside {g.downsideX == null ? 'unavailable' : <>&lt;{kUsd(g.downsideX)}</>}</span>
             <span style={{ marginLeft: 'auto' }}>skew {(out?.skew5 ?? 0) >= 0 ? '+' : ''}{num((out?.skew5 ?? 0) * 100, 1)}pp · hover for P(≥ price)</span>
           </div>
-          {out?.fit_diagnostics ? <div className="fit-diagnostics">
+          {showDiagnostics && out?.fit_diagnostics ? <div className="fit-diagnostics">
             <span><b>Effective N</b> {num(out.fit_diagnostics.effectiveMarkets, 1)} / {out.n_markets ?? 0}</span>
             <span><b>Weight HHI</b> {num(out.fit_diagnostics.weightHhi, 3)}</span>
             <span><b>Max residual</b> {num(out.fit_diagnostics.maxAbsResidual * 100, 1)}pp</span>
             <span className={out.fit_diagnostics.boundaryFlags.length ? 'gold' : ''}><b>Parameter bounds</b> {out.fit_diagnostics.boundaryFlags.length ? out.fit_diagnostics.boundaryFlags.join(', ') : 'none'}</span>
             {out.fit_diagnostics.constraintKinds ? <span><b>Constraint mix</b> {Object.entries(out.fit_diagnostics.constraintKinds).map(([kind, count]) => `${kind.toLowerCase()}: ${count}`).join(' · ')}</span> : null}
           </div> : null}
-          {g.secondary.length ? (
+          {showDiagnostics && g.secondary.length ? (
             <div className="sticker" style={{ marginTop: 4 }}>
               Out-of-mass levels (secondary, beyond 95% range): {g.secondary.map((l: any) => `${l.side} ${kUsd(l.price)}·${num(l.certainty * 100, 0)}%`).join(' · ')}
             </div>

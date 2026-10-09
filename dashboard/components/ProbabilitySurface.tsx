@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { num, usd } from '@/lib/format';
 
 type Params = { mu1: number; sigma1: number; mu2: number; sigma2: number; lambda: number };
@@ -38,6 +38,8 @@ export default function ProbabilitySurface({ snapshot, history, markets }: { sna
   const [threshold, setThreshold] = useState('');
   const [showRaw, setShowRaw] = useState(true);
   const [lookbacks, setLookbacks] = useState<Record<string, boolean>>({ '1h': false, '4h': true, '24h': false });
+  const [hoverPrice, setHoverPrice] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const params = snapshot?.distribution?.params;
   const spot = snapshot?.spot;
   const currentAt = Date.parse(snapshot?.observed_at || '');
@@ -77,23 +79,46 @@ export default function ProbabilitySurface({ snapshot, history, markets }: { sna
   const query = Number(threshold.replace(/[$,]/g, ''));
   const queryProbability = Number.isFinite(query) && query > 0 ? survival(query, params) : null;
   const xTicks = Array.from({ length: 5 }, (_, index) => range.lo + (index / 4) * (range.hi - range.lo));
+  const onMove = (event: React.MouseEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    const matrix = svg?.getScreenCTM();
+    if (!svg || !matrix) return;
+    const point = svg.createSVGPoint();
+    point.x = event.clientX; point.y = event.clientY;
+    const x = point.matrixTransform(matrix.inverse()).x;
+    if (x < L || x > W - R) return setHoverPrice(null);
+    setHoverPrice(range.lo + ((x - L) / (W - L - R)) * (range.hi - range.lo));
+  };
+  const hoverX = hoverPrice == null ? null : sx(hoverPrice);
+  const tooltipWidth = 150;
+  const tooltipHeight = 25 + curves.length * 14;
+  const tooltipX = hoverX == null ? 0 : Math.min(W - R - tooltipWidth, Math.max(L, hoverX > W / 2 ? hoverX - tooltipWidth - 8 : hoverX + 8));
 
   return <div>
     <div className="surface-controls">
-      <label className="threshold-query"><span>Custom BTC threshold</span><input inputMode="decimal" value={threshold} onChange={(event) => setThreshold(event.target.value)} placeholder={Number.isFinite(spot) ? String(Math.round(spot)) : 'BTC price'} /></label>
-      <div className="threshold-result">{queryProbability == null ? 'Enter a positive threshold' : <><b>{num(queryProbability * 100, 1)}%</b> probability of finishing above {usd(query)}</>}</div>
+      <label className="threshold-query"><span>Enter BTC settlement price</span><input inputMode="decimal" value={threshold} onChange={(event) => setThreshold(event.target.value)} placeholder="e.g. 85000" /></label>
+      <div className="threshold-result"><span className="threshold-result-label">Calculated probability</span><span>{queryProbability == null ? 'Enter a BTC price in the field on the left' : <><b>{num(queryProbability * 100, 1)}%</b> chance of finishing above {usd(query)}</>}</span></div>
       <label className="toggle-control"><input type="checkbox" checked={showRaw} onChange={(event) => setShowRaw(event.target.checked)} /> Raw terminal quotes</label>
     </div>
     <div className="surface-lookbacks" aria-label="Historical curve overlays">
-      <b>Curve overlays</b>{(['1h', '4h', '24h'] as const).map((label) => <label key={label}><input type="checkbox" checked={lookbacks[label]} onChange={(event) => setLookbacks((value) => ({ ...value, [label]: event.target.checked }))} /> {label} ago</label>)}
+      <b>Compare with earlier curves</b><span>See how the implied probabilities moved:</span>{(['1h', '4h', '24h'] as const).map((label) => <label key={label}><input type="checkbox" checked={lookbacks[label]} onChange={(event) => setLookbacks((value) => ({ ...value, [label]: event.target.checked }))} /> {label} earlier</label>)}
     </div>
-    <svg className="surface-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Probability that BTC finishes above each price threshold">
+    <svg ref={svgRef} className="surface-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Probability that BTC finishes above each price threshold" onMouseMove={onMove} onMouseLeave={() => setHoverPrice(null)}>
       {[0, .25, .5, .75, 1].map((value) => <g key={value}><line x1={L} x2={W - R} y1={sy(value)} y2={sy(value)} stroke="var(--line)" /><text x={L - 8} y={sy(value) + 3} textAnchor="end" fill="var(--muted)" fontSize="9">{num(value * 100, 0)}%</text></g>)}
       {xTicks.map((value) => <text key={value} x={sx(value)} y={H - 8} textAnchor="middle" fill="var(--muted)" fontSize="9">{usd(value)}</text>)}
       {Number.isFinite(spot) ? <g><line x1={sx(spot)} x2={sx(spot)} y1={T} y2={H - B} stroke="var(--muted)" strokeDasharray="4 4" /><text x={sx(spot)} y={T + 10} textAnchor="middle" fill="var(--muted)" fontSize="9">SPOT</text></g> : null}
       {curves.map((curve) => <path key={curve.key} d={path(curve)} fill="none" stroke={curve.color} strokeWidth={curve.current ? 2.5 : 1.5} strokeDasharray={curve.current ? undefined : '5 4'} />)}
       {showRaw ? raw.filter((row) => row.strike >= range.lo && row.strike <= range.hi).map((row) => <circle key={row.market.id} cx={sx(row.strike)} cy={sy(row.probability!)} r="3.5" fill="var(--green)" stroke="#000" aria-label={`${usd(row.strike)} ${num(row.probability! * 100, 1)} percent`}><title>{row.market.title} · {num(row.probability! * 100, 1)}%</title></circle>) : null}
       {queryProbability != null && query >= range.lo && query <= range.hi ? <g><line x1={sx(query)} x2={sx(query)} y1={sy(queryProbability)} y2={H - B} stroke="var(--text)" strokeDasharray="2 3" /><circle cx={sx(query)} cy={sy(queryProbability)} r="4" fill="var(--text)" /></g> : null}
+      {hoverPrice != null && hoverX != null ? <g className="mono" pointerEvents="none">
+        <line x1={hoverX} x2={hoverX} y1={T} y2={H - B} stroke="var(--text)" strokeDasharray="2 3" opacity=".55" />
+        <circle cx={hoverX} cy={sy(survival(hoverPrice, params))} r="4" fill="var(--teal)" stroke="#000" />
+        <g transform={`translate(${tooltipX},${T + 5})`}>
+          <rect width={tooltipWidth} height={tooltipHeight} rx="4" fill="#0a0b0df2" stroke="var(--line)" />
+          <text x="8" y="15" fill="var(--text)" fontSize="10" fontWeight="700">{usd(hoverPrice)}</text>
+          {curves.map((curve, index) => <text key={curve.key} x="8" y={31 + index * 14} fill={curve.color} fontSize="9.5">{curve.label}: {num(survival(hoverPrice, curve.params) * 100, 1)}% above</text>)}
+        </g>
+      </g> : null}
     </svg>
     <div className="surface-legend">{curves.map((curve) => <span key={curve.key}><i style={{ background: curve.color }} />{curve.label} · {new Date(curve.observedAt).toLocaleString()}</span>)}{showRaw ? <span><i style={{ background: 'var(--green)', borderRadius: '50%' }} />raw terminal quote</span> : null}</div>
     <div className="quantile-strip">{[[10, quantile(.1, params)], [25, quantile(.25, params)], [50, quantile(.5, params)], [75, quantile(.75, params)], [90, quantile(.9, params)]].map(([label, value]) => <div key={label}><span>P{label}</span><b>{usd(value)}</b></div>)}</div>
