@@ -14,10 +14,10 @@ for key,file in [('distribution','distribution.png'),('distributionPanel','distr
     assets[key]='data:image/jpeg;base64,'+base64.b64encode(out.getvalue()).decode()
 font=base64.b64encode((root.parent/'assets/space-grotesk.ttf').read_bytes()).decode()
 audio=base64.b64encode(sound.read_bytes()).decode()
-gsap=(root.parent/'assets/gsap.min.js').read_text();js=(root/'film.js').read_text();data=(root/'data.json').read_text()
+gsap=(root.parent/'assets/gsap.min.js').read_text();js=(root/'film.js').read_text();data=(root/'data.json').read_text();candles=(root/'candles.json').read_text()
 html=f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Implied — See the odds behind Bitcoin</title>
 <!-- Bang Motion by Bang Tutorial, MIT. Adapted journalism starter's fixed-stage camera-world and deterministic GSAP timeline. -->
 <style>@font-face{{font-family:Space;src:url(data:font/ttf;base64,{font})}}*{{box-sizing:border-box;margin:0}}body{{background:#050708;overflow:hidden;color:#f4f1eb}}#stage{{position:fixed;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%) scale(var(--fit));overflow:hidden}}#world{{position:absolute;inset:0}}canvas{{width:1920px;height:1080px}}#debug{{display:none;position:fixed;bottom:12px;left:10%;width:80%;gap:12px;align-items:center;background:#0b0d0e;padding:12px;color:#fff;font:14px monospace}}#debug input{{flex:1}}button{{padding:8px}}</style></head><body><div id="stage"><div id="world"><canvas width="1920" height="1080"></canvas></div></div><audio preload="auto" src="data:audio/mp4;base64,{audio}"></audio><div id="debug"><button id="play">Play</button><input id="scrub" type="range" min="0" max="{duration}" step=".01"><span id="clock"></span></div><script>{gsap}</script><script>const DATA={data};const TIMING={json.dumps(timing)};const ASSETS={json.dumps(assets)};
-{js}</script></body></html>'''
+const CANDLES={candles};{js}</script></body></html>'''
 (root/'index.html').write_text(html)
 print('Built offline film and final Justin soundtrack:',duration,'seconds')

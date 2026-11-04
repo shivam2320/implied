@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-04T10:50:42.793119+00:00",
+  "title": "Design System: Implied landing",
+  "extensions": {
+    "shadows": [],
+    "motion": [
+      {
+        "name": "hover",
+        "value": "160ms",
+        "purpose": "Color and arrow hover feedback."
+      },
+      {
+        "name": "curve-trace",
+        "value": "1.4s cubic-bezier(.16,1,.3,1)",
+        "purpose": "Selected hero curve tracing; disabled for reduced motion."
+      },
+      {
+        "name": "field-point",
+        "value": "500ms cubic-bezier(.16,1,.3,1)",
+        "purpose": "Hero point movement; disabled for reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "tablet",
+        "value": "1100px"
+      },
+      {
+        "name": "mobile",
+        "value": "760px"
+      },
+      {
+        "name": "compact",
+        "value": "360px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Orange button",
+      "kind": "button",
+      "refersTo": "button-orange",
+      "description": "Landing action with uppercase mono text.",
+      "html": "<button class=\"ds-button-orange\">Open platform <svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"M3 13L13 3M3 3h10v10\" stroke=\"currentColor\"/></svg></button>",
+      "css": ".ds-button-orange{display:inline-flex;align-items:center;justify-content:space-between;gap:26px;min-height:48px;padding:14px 20px;border:1px solid transparent;border-radius:2px;font-family:\"IBM Plex Mono\",monospace;text-transform:uppercase;letter-spacing:.65px;font-size:10px;line-height:1.2;transition:background 160ms,color 160ms;background:#ff4b22;color:#080909;} .ds-button-orange:hover{background:#ff714f;} .ds-button-orange:focus-visible{outline:2px solid #ff4b22;outline-offset:6px;}"
+    },
+    {
+      "name": "White button",
+      "kind": "button",
+      "refersTo": "button-white",
+      "description": "Landing action with uppercase mono text.",
+      "html": "<button class=\"ds-button-white\">Open platform <svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"M3 13L13 3M3 3h10v10\" stroke=\"currentColor\"/></svg></button>",
+      "css": ".ds-button-white{display:inline-flex;align-items:center;justify-content:space-between;gap:26px;min-height:48px;padding:14px 20px;border:1px solid transparent;border-radius:2px;font-family:\"IBM Plex Mono\",monospace;text-transform:uppercase;letter-spacing:.65px;font-size:10px;line-height:1.2;transition:background 160ms,color 160ms;background:#f1f0eb;color:#080909;} .ds-button-white:hover{background:#d5d5ce;} .ds-button-white:focus-visible{outline:2px solid #ff4b22;outline-offset:6px;}"
+    },
+    {
+      "name": "Navigation",
+      "kind": "nav",
+      "description": "Compact uppercase navigation links.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#perspective\">Perspective</a><a href=\"#platform\">Platform</a></nav>",
+      "css": ".ds-nav{display:flex;gap:50px;background:#030505;font:10px \"IBM Plex Mono\",monospace;letter-spacing:1.4px;text-transform:uppercase}.ds-nav a{color:#f1f0eb;text-decoration:none;padding:14px 0;transition:color 160ms}.ds-nav a:hover{color:#ff4b22}.ds-nav a:focus-visible{outline:2px solid #ff4b22;outline-offset:6px}"
+    },
+    {
+      "name": "Research panel",
+      "kind": "custom",
+      "description": "Research lens selection beside the abstract hero geometry.",
+      "html": "<aside class=\"ds-research\"><p>Research direction</p><div><button aria-pressed=\"true\">Volatility</button><button aria-pressed=\"false\">Skew</button><button aria-pressed=\"false\">Term</button></div><small>Crypto options market structure</small></aside>",
+      "css": ".ds-research{width:310px;padding:17px 20px 16px;background:#050909;border:1px solid #283334;color:#92989a;font:11px \"Inter Tight\",sans-serif}.ds-research p{margin:0;color:#58b9ec;font:9px \"IBM Plex Mono\",monospace;letter-spacing:1.5px;text-transform:uppercase}.ds-research div{display:flex;margin:10px -4px 5px}.ds-research button{background:transparent;border:0;padding:8px 4px;min-height:32px;color:#e8eae6;font:11px \"IBM Plex Mono\",monospace;text-transform:uppercase;cursor:pointer}.ds-research button+button:before{content:\"/\";color:#536260;padding:0 9px 0 13px}.ds-research button[aria-pressed=true],.ds-research button:hover{color:#ff4b22}.ds-research button:focus-visible{outline:2px solid #ff4b22;outline-offset:6px}"
+    },
+    {
+      "name": "Platform tabs",
+      "kind": "custom",
+      "description": "Selected platform preview has an orange underline.",
+      "html": "<div class=\"ds-tabs\" role=\"tablist\"><button role=\"tab\" aria-selected=\"true\">Distribution</button><button role=\"tab\" aria-selected=\"false\">Positioning</button><button role=\"tab\" aria-selected=\"false\">Repricing</button></div>",
+      "css": ".ds-tabs{display:flex;gap:38px;background:#030505;border-bottom:1px solid #242a2b}.ds-tabs button{background:transparent;border:0;border-bottom:2px solid transparent;padding:13px 0;color:#a5acab;font:10px \"IBM Plex Mono\",monospace;text-transform:uppercase;letter-spacing:1px;cursor:pointer}.ds-tabs button[aria-selected=true]{color:#ff4b22;border-color:#ff4b22}.ds-tabs button:hover{color:#f1f0eb}.ds-tabs button:focus-visible{outline:2px solid #ff4b22;outline-offset:6px}"
+    }
+  ],
+  "narrative": {
+    "overview": "Landing only: the approved black canvas, orange emphasis, off-white type and fine teal curves. The dashboard retains its existing global theme.",
+    "keyCharacteristics": [
+      "Uppercase Inter Tight headings",
+      "IBM Plex Mono annotations",
+      "Flat dark surfaces and fine rules",
+      "Abstract market geometry"
+    ],
+    "rules": [],
+    "dos": [
+      "Do preserve keyboard focus and reduced-motion behavior.",
+      "Do identify example data."
+    ],
+    "donts": [
+      "Do not propagate landing styles into the dashboard.",
+      "Do not label illustrative geometry as live observations."
+    ]
+  }
+}

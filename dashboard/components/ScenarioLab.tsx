@@ -27,7 +27,7 @@ type EligibleContract = ScenarioContract & {
 type Props = { snapshot?: any; markets?: any[]; levels?: any; asset: string };
 
 const W = 920;
-const H = 500;
+const H = 570;
 const PAD = { left: 56, right: 20, top: 30, bottom: 42 };
 
 function normalizeContract(market: any): EligibleContract | null {
@@ -127,7 +127,7 @@ export default function ScenarioLab({ snapshot, markets = [], levels, asset }: P
   const [selectedId, setSelectedId] = useState('');
   const [selectedSide, setSelectedSide] = useState<'yes' | 'no'>('yes');
   const [positions, setPositions] = useState<ScenarioPosition[]>([]);
-  const [hover, setHover] = useState<null | { x: number; price: number; baselineY: number; scenarioY: number; baselineBelow: number; scenarioBelow: number }>(null);
+  const [hover, setHover] = useState<null | { x: number; price: number; baselineY: number; scenarioY: number; baselineBelow: number; scenarioBelow: number; payoff: number | null }>(null);
   const chartRef = useRef<SVGSVGElement>(null);
 
   const rawParams = snapshot?.distribution?.params;
@@ -213,10 +213,10 @@ export default function ScenarioLab({ snapshot, markets = [], levels, asset }: P
 
     const finiteRegions = summary?.regions ?? [];
     const maxAbsPnl = Math.max(1, ...finiteRegions.map((region) => Math.abs(region.pnl)));
-    const payoffTop = 350;
+    const payoffTop = 342;
     const payoffBottom = H - PAD.bottom;
     const payoffMid = (payoffTop + payoffBottom) / 2;
-    const payoffY = (pnl: number) => payoffMid - (pnl / maxAbsPnl) * ((payoffBottom - payoffTop) * 0.42);
+    const payoffY = (pnl: number) => payoffMid - (pnl / maxAbsPnl) * ((payoffBottom - payoffTop) * 0.4);
     const visiblePayoff = finiteRegions.map((region) => ({
       from: Math.max(lower, region.lower),
       to: Math.min(upper, Number.isFinite(region.upper) ? region.upper : upper),
@@ -226,9 +226,15 @@ export default function ScenarioLab({ snapshot, markets = [], levels, asset }: P
       const prefix = index === 0 ? `M${sx(region.from).toFixed(1)},${payoffY(region.pnl).toFixed(1)}` : `L${sx(region.from).toFixed(1)},${payoffY(region.pnl).toFixed(1)}`;
       return `${prefix} L${sx(region.to).toFixed(1)},${payoffY(region.pnl).toFixed(1)}`;
     }).join(' ');
+    const payoffTransitions = visiblePayoff.slice(1).map((region, index) => ({
+      price: region.from,
+      from: visiblePayoff[index].pnl,
+      to: region.pnl,
+    })).filter((transition) => Math.sign(transition.from) !== Math.sign(transition.to));
+    const spot = Number(snapshot?.spot);
     return {
-      lower, upper, sx, densityArea, densityPath, densityY, densityTop, densityBottom, payoffPath, payoffY, payoffMid,
-      ticks: niceTicks(lower, upper), visiblePayoff,
+      lower, upper, sx, densityArea, densityPath, densityY, densityTop, densityBottom, payoffTop, payoffBottom, payoffPath, payoffY, payoffMid,
+      ticks: niceTicks(lower, upper), payoffTicks: [-maxAbsPnl, 0, maxAbsPnl], visiblePayoff, payoffTransitions,
       scenarioArea90: densityAreaBetween('scenario', scenarioP05, scenarioP95),
       scenarioArea50: densityAreaBetween('scenario', scenarioP25, scenarioP75),
       scenarioAreaDownside: densityAreaBetween('scenario', lower, scenarioP16),
@@ -237,8 +243,9 @@ export default function ScenarioLab({ snapshot, markets = [], levels, asset }: P
       marketLevels: scenarioLevels.filter((level: any) => Number(level.price) >= lower && Number(level.price) <= upper),
       baselineMedian: mixtureQuantile(0.5, baseline),
       scenarioMedian: mixtureQuantile(0.5, scenario),
+      spot: Number.isFinite(spot) && spot >= lower && spot <= upper ? spot : null,
     };
-  }, [baseline, scenario, activePositions, contractMap, median, medianShift, width, summary, marketLevels]);
+  }, [baseline, scenario, activePositions, contractMap, median, medianShift, width, summary, marketLevels, snapshot?.spot]);
 
   const onChartMove = (event: React.PointerEvent<SVGSVGElement>) => {
     if (!chart || !baseline || !scenario || !chartRef.current) return;
@@ -246,6 +253,7 @@ export default function ScenarioLab({ snapshot, markets = [], levels, asset }: P
     const rawX = ((event.clientX - rect.left) / rect.width) * W;
     const x = Math.max(PAD.left, Math.min(W - PAD.right, rawX));
     const price = chart.lower + ((x - PAD.left) / (W - PAD.left - PAD.right)) * (chart.upper - chart.lower);
+    const payoffRegion = chart.visiblePayoff.find((region) => price >= region.from && price <= region.to);
     setHover({
       x,
       price,
@@ -253,6 +261,7 @@ export default function ScenarioLab({ snapshot, markets = [], levels, asset }: P
       scenarioY: chart.densityY(mixturePdf(price, scenario)),
       baselineBelow: mixtureCdf(price, baseline),
       scenarioBelow: mixtureCdf(price, scenario),
+      payoff: payoffRegion?.pnl ?? null,
     });
   };
 
@@ -369,7 +378,7 @@ export default function ScenarioLab({ snapshot, markets = [], levels, asset }: P
       </section> : null}
 
       <section className="scenario-chart-card">
-        <div className="scenario-chart-head"><div><strong>Where could BTC settle?</strong><span>Higher bell = more probability concentrated near that price · hover for probabilities</span></div><div className="scenario-legend"><span className="baseline">Current market view</span><span className="simulated">Your scenario</span><span className="payoff">Your P&amp;L</span></div></div>
+        <div className="scenario-chart-head"><div><strong>Settlement probability &amp; payoff</strong><span>Compare possible BTC outcomes with your profit or loss at each settlement price</span></div><div className="scenario-legend"><span className="baseline">Current market view</span><span className="simulated">Your scenario</span><span className="profit">Profit</span><span className="loss">Loss</span></div></div>
         {chart ? <svg ref={chartRef} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Baseline and scenario distributions with portfolio settlement payoff" onPointerMove={onChartMove} onPointerLeave={() => setHover(null)}>
           <line x1={PAD.left} y1={chart.densityBottom} x2={W - PAD.right} y2={chart.densityBottom} className="scenario-divider" />
           <path d={chart.densityArea('baseline')} className="scenario-density-area baseline" />
@@ -386,24 +395,30 @@ export default function ScenarioLab({ snapshot, markets = [], levels, asset }: P
           <text x={(chart.sx(chart.scenarioP25) + chart.sx(chart.scenarioP75)) / 2} y={chart.densityBottom + 20} textAnchor="middle" className="scenario-range-label">50% range</text>
           {chart.marketLevels.map((level: any, index: number) => <g key={`${level.kind}:${level.price}`}><line x1={chart.sx(Number(level.price))} x2={chart.sx(Number(level.price))} y1={76} y2={chart.densityBottom} className={`scenario-market-level ${level.kind}`} /><text x={chart.sx(Number(level.price))} y={88 + (index % 2) * 12} textAnchor="middle" className={`scenario-market-level-label ${level.kind}`}>{level.kind === 'support' ? 'Support' : 'Resistance'} {shortPrice(Number(level.price))}{Number.isFinite(Number(level.certainty)) ? ` · ${Math.round(Number(level.certainty) * 100)}%` : ''}</text></g>)}
           {chart.keyLevels.map((level) => <g key={level}><line x1={chart.sx(level)} x2={chart.sx(level)} y1={62} y2={H - PAD.bottom} className="scenario-contract-level" /><text x={chart.sx(level)} y={72} textAnchor="middle" className="scenario-contract-label">Contract {shortPrice(level)}</text></g>)}
+          <line x1={PAD.left} y1={chart.payoffTop} x2={W - PAD.right} y2={chart.payoffTop} className="scenario-divider" />
+          {chart.payoffTicks.map((tick) => <g key={`payoff-tick:${tick}`}><line x1={PAD.left} y1={chart.payoffY(tick)} x2={W - PAD.right} y2={chart.payoffY(tick)} className={tick === 0 ? 'scenario-zero' : 'scenario-payoff-grid'} /><text x={PAD.left - 8} y={chart.payoffY(tick) + 3} textAnchor="end" className="scenario-payoff-axis-label">{signedMoney(tick)}</text></g>)}
+          {chart.visiblePayoff.map((region, index) => <rect key={`zone:${region.from}:${index}`} x={chart.sx(region.from)} y={Math.min(chart.payoffMid, chart.payoffY(region.pnl))} width={Math.max(1, chart.sx(region.to) - chart.sx(region.from))} height={Math.abs(chart.payoffY(region.pnl) - chart.payoffMid)} className={region.pnl > 0 ? 'scenario-payoff-zone profit' : region.pnl < 0 ? 'scenario-payoff-zone loss' : 'scenario-payoff-zone'} />)}
           <line x1={PAD.left} y1={chart.payoffMid} x2={W - PAD.right} y2={chart.payoffMid} className="scenario-zero" />
           {chart.visiblePayoff.map((region, index) => <line key={`${region.from}:${index}`} x1={chart.sx(region.from)} x2={chart.sx(region.to)} y1={chart.payoffY(region.pnl)} y2={chart.payoffY(region.pnl)} className={region.pnl > 0 ? 'scenario-payoff positive' : region.pnl < 0 ? 'scenario-payoff negative' : 'scenario-payoff'} />)}
           {chart.visiblePayoff.filter((region) => chart.sx(region.to) - chart.sx(region.from) > 52).map((region, index) => <text key={`pnl:${region.from}:${index}`} x={(chart.sx(region.from) + chart.sx(region.to)) / 2} y={chart.payoffY(region.pnl) - 7} textAnchor="middle" className={region.pnl >= 0 ? 'scenario-payoff-label positive' : 'scenario-payoff-label negative'}>{signedMoney(region.pnl)}</text>)}
           <path d={chart.payoffPath} className="scenario-payoff-join" />
+          {chart.payoffTransitions.map((transition) => <line key={`transition:${transition.price}`} x1={chart.sx(transition.price)} x2={chart.sx(transition.price)} y1={chart.payoffTop + 8} y2={chart.payoffBottom} className="scenario-payoff-boundary" />)}
+          {chart.spot != null ? <g><line x1={chart.sx(chart.spot)} x2={chart.sx(chart.spot)} y1={PAD.top} y2={chart.payoffBottom} className="scenario-spot" /><text x={chart.sx(chart.spot) + 5} y={chart.payoffTop - 8} className="scenario-spot-label">Spot {shortPrice(chart.spot)}</text></g> : null}
           {hover ? <g className="scenario-hover" pointerEvents="none">
             <line x1={hover.x} x2={hover.x} y1={PAD.top} y2={H - PAD.bottom} className="scenario-hover-guide" />
             <circle cx={hover.x} cy={hover.baselineY} r="4" className="scenario-hover-dot baseline" />
             <circle cx={hover.x} cy={hover.scenarioY} r="4" className="scenario-hover-dot simulated" />
             <g transform={`translate(${hover.x > W - 260 ? hover.x - 238 : hover.x + 12},${PAD.top + 8})`}>
-              <rect width="226" height="82" rx="6" className="scenario-hover-box" />
+              <rect width="226" height="102" rx="6" className="scenario-hover-box" />
               <text x="10" y="17" className="scenario-hover-price">BTC {usd(hover.price)}</text>
               <text x="10" y="38" className="scenario-hover-row baseline">Current: below {num(hover.baselineBelow * 100, 1)}% · above {num((1 - hover.baselineBelow) * 100, 1)}%</text>
               <text x="10" y="57" className="scenario-hover-row simulated">Scenario: below {num(hover.scenarioBelow * 100, 1)}% · above {num((1 - hover.scenarioBelow) * 100, 1)}%</text>
-              <text x="10" y="74" className="scenario-hover-help">Probability is area to the left or right of this price</text>
+              <text x="10" y="77" className={hover.payoff == null ? 'scenario-hover-help' : hover.payoff >= 0 ? 'scenario-hover-row profit' : 'scenario-hover-row loss'}>Your P&amp;L: {hover.payoff == null ? 'add a contract' : signedMoney(hover.payoff)}</text>
+              <text x="10" y="94" className="scenario-hover-help">Probability is area to the left or right of this price</text>
             </g>
           </g> : null}
           {chart.ticks.map((tick) => <g key={tick}><line x1={chart.sx(tick)} x2={chart.sx(tick)} y1={H - PAD.bottom} y2={H - PAD.bottom + 5} className="scenario-tick" /><text x={chart.sx(tick)} y={H - 16} textAnchor="middle" className="scenario-tick-label">{shortPrice(tick)}</text></g>)}
-          <text x={8} y={52} className="scenario-axis-label">RELATIVE LIKELIHOOD</text><text x={8} y={chart.densityBottom + 48} className="scenario-axis-label">YOUR P&amp;L</text>
+          <text x={8} y={52} className="scenario-axis-label">RELATIVE LIKELIHOOD</text><text x={14} y={(chart.payoffTop + chart.payoffBottom) / 2} textAnchor="middle" transform={`rotate(-90 14 ${(chart.payoffTop + chart.payoffBottom) / 2})`} className="scenario-axis-label">PROFIT / LOSS (USD)</text>
         </svg> : null}
       </section>
 

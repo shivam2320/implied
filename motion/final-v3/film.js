@@ -40,14 +40,65 @@ function city(t,zoom=1){c.save();camera(960,530,zoom);for(let layer=0;layer<3;la
  let g=c.createLinearGradient(0,800,0,1080);g.addColorStop(0,'#080b0c');g.addColorStop(1,'#212022');c.fillStyle=g;c.fillRect(-100,900,2120,220);for(let i=0;i<20;i++){c.globalAlpha=.08;line(100+i*90,950,120+i*91,1100,i%2?ORANGE:'#81b8c8',3)}c.globalAlpha=1;
  const k=out(t/1.5);c.translate(mix(1110,960,k),mix(550,510,k));c.transform(1,mix(-.14,-.035,k),0,1,0,0);c.rotate(-.02+Math.sin(t*.12)*.003);c.shadowColor='#000';c.shadowBlur=60;box(-615,-228,1230,430,'#06090d','#66727a',2);c.shadowBlur=0;box(-594,-207,1188,388,'#081017','#2c3941',2);
  dot(-460,-26,97,'#f7931a');type('₿',-460,30,148,'#fff',700,'center','Arial');type('BITCOIN',-302,-113,43,'#8698a4',650,'left','monospace');type(usd(DATA.spot),-302,33,139,IVORY,700);line(-302,89,520,89,'#2b3740',2);type('BTC / USD',-302,135,27,'#84929a',600,'left','monospace');c.restore()}
+const TV={bg:'#131722',panel:'#1e222d',grid:'#2a2e39',ink:'#d1d4dc',muted:'#787b86',up:'#089981',down:'#f23645',blue:'#2962ff'};
+const bars=CANDLES.candles;
+const CH={x:98,y:205,w:1580,h:566,base:794,axis:1708,volumeTop:821,volumeBase:928};
+const chartLow=Math.min(DATA.spot,...bars.map(b=>b.low)),chartHigh=Math.max(DATA.spot,...bars.map(b=>b.high));
+const chartPad=(chartHigh-chartLow)*.18;
+const chartY=price=>CH.base-(price-chartLow+chartPad)/(chartHigh-chartLow+chartPad*2)*CH.h;
+const chartX=i=>CH.x+24+i*(CH.w-82)/(bars.length-1);
+const chartPriceY=chartY(DATA.spot);
+const volumeMax=Math.max(...bars.map(b=>b.volume));
+function uiText(s,x,y,size=28,col=TV.ink,weight=500,align='left'){type(s,x,y,size,col,weight,align,'Arial')}
+function chartToolbar(){
+ c.fillStyle=TV.bg;c.fillRect(0,0,W,H);c.fillStyle='#151923';c.fillRect(0,0,W,70);c.fillRect(0,70,72,H-70);
+ line(0,70,W,70,TV.grid,2);line(72,70,72,H,TV.grid,2);line(CH.axis,70,CH.axis,976,TV.grid,2);
+ uiText('BTCUSD',94,45,30,TV.ink,700);uiText('⌄',241,44,24,TV.muted);line(279,17,279,54,TV.grid,2);
+ ['1m','5m','15m','1h','4h','D'].forEach((s,j)=>{const x=305+j*70;if(s==='5m')box(x-8,14,56,43,'#2962ff26',null,5);uiText(s,x,44,25,s==='5m'?TV.blue:TV.ink,600)});
+ line(747,18,747,54,TV.grid,2);line(772,42,772,25,TV.ink,3);line(794,49,794,18,TV.ink,3);line(816,36,816,24,TV.ink,3);
+ line(851,18,851,54,TV.grid,2);uiText('Indicators',876,45,27);uiText('Replay',1078,45,27);uiText('↶',1265,48,33,TV.muted);uiText('↷',1322,48,33,TV.muted);uiText('BTC chart',1530,45,27);uiText('⚙',1750,46,29);uiText('⛶',1820,45,29);
+ // Familiar drawing-tool rail, drawn as vector geometry instead of glyphs.
+ line(22,109,51,109,TV.ink,2);line(36,94,36,124,TV.ink,2);
+ line(21,179,51,154,TV.ink,2);dot(21,179,3,TV.ink);dot(51,154,3,TV.ink);
+ for(let j=0;j<3;j++)line(21,221+j*10,51,221+j*10,TV.ink,2);
+ c.strokeStyle=TV.ink;c.lineWidth=2;c.strokeRect(21,291,30,24);
+ uiText('T',24,376,30,TV.ink,500);line(20,424,51,433,TV.ink,2);line(20,434,51,420,TV.ink,2);
+ c.beginPath();c.arc(36,506,15,0,Math.PI*2);c.stroke();line(22,578,51,578,TV.ink,2);line(23,571,23,585,TV.ink,2);line(50,571,50,585,TV.ink,2);
+ uiText('+',25,656,31);uiText('⌕',24,731,32);uiText('⌁',22,806,32);uiText('↔',21,885,27);uiText('⌫',23,947,25);
+ uiText('Bitcoin / U.S. Dollar · 5',98,116,31,TV.ink,600);
+ box(98,139,126,41,null,TV.down,4);uiText('BTC / USD',110,166,19,TV.down,600);box(240,139,64,41,null,TV.grid,4);uiText('5m',258,167,21,TV.ink,600);
+ uiText('USD',1741,116,23,TV.muted);uiText('⌄',1846,116,25,TV.muted);
+}
+function tradingChart(t,zoom=0){
+ c.save();const z=1+zoom*1.5;camera(mix(960,CH.axis-180,zoom*.8),mix(540,chartPriceY,zoom*.8),z);chartToolbar();
+ // Price scale is anchored to genuine OHLC prices, with evenly spaced ticks.
+ const step=Math.max(50,Math.ceil((chartHigh-chartLow+2*chartPad)/8/50)*50);
+ for(let price=Math.ceil((chartLow-chartPad)/step)*step;price<chartHigh+chartPad;price+=step){const y=chartY(price);line(CH.x,y,CH.axis,y,TV.grid,1);uiText(price.toLocaleString('en-US',{minimumFractionDigits:0}),1733,y+8,24,TV.muted)}
+ for(let j=0;j<7;j++){const i=Math.round(j*(bars.length-1)/6),x=chartX(i);line(x,CH.y,x,CH.volumeBase,TV.grid,1);const date=new Date(bars[i].time*1000);uiText(date.toISOString().slice(11,16),x,972,24,TV.muted,500,'center')}
+ line(CH.x,809,CH.axis,809,TV.grid,1);uiText('Volume · BTC',99,838,24,TV.muted);
+ const reveal=clamp((t+.15)/1.45);const shown=Math.min(bars.length-1,Math.floor(reveal*(bars.length-1)));
+ c.save();c.beginPath();c.rect(CH.x,CH.y,CH.axis-CH.x,CH.volumeBase-CH.y);c.clip();
+ bars.forEach((b,i)=>{const a=out((reveal*(bars.length-1)-i+.8)/1.3);if(a<=0)return;const x=chartX(i),col=b.close>=b.open?TV.up:TV.down,y1=chartY(b.open),y2=chartY(b.close);c.globalAlpha=a;line(x,chartY(b.high),x,chartY(b.low),col,2);box(x-6,Math.min(y1,y2),12,Math.max(3,Math.abs(y1-y2)),col,null,0);c.globalAlpha=a*.58;box(x-6,CH.volumeBase-b.volume/volumeMax*85,12,b.volume/volumeMax*85,col,null,0)});
+ c.restore();
+ // Crosshair selects actual historical bars; the replay does not invent ticks.
+ const index=t<1.4?shown:Math.round(mix(Math.min(50,bars.length-1),bars.length-1,smooth((t-1.4)/.7)));
+ const b=bars[index],x=chartX(index),y=chartY(b.close),col=b.close>=b.open?TV.up:TV.down;
+ uiText(`O ${b.open.toFixed(2)}  H ${b.high.toFixed(2)}  L ${b.low.toFixed(2)}  C ${b.close.toFixed(2)}`,740,116,24,col,500);
+ c.save();c.setLineDash([5,7]);line(x,CH.y,x,CH.volumeBase,'#9598a160',1.5);line(CH.x,y,CH.axis,y,'#9598a160',1.5);c.restore();
+ box(x-78,947,156,34,TV.panel,null,3);uiText(new Date(b.time*1000).toISOString().slice(11,16)+' UTC',x,971,22,TV.ink,500,'center');
+ const referenceVisible=out((t-1.3)/.5);c.save();c.globalAlpha=referenceVisible;c.setLineDash([4,5]);line(CH.x,chartPriceY,CH.axis,chartPriceY,TV.down,1.5);c.setLineDash([]);box(CH.axis,chartPriceY-19,170,40,TV.down,null,3);uiText(DATA.spot.toFixed(2),CH.axis+86,chartPriceY+10,28,'#fff',600,'center');c.restore();
+ line(72,985,W,985,TV.grid,2);uiText('1D   5D   1M   3M   6M   YTD   1Y   All',98,1021,25,TV.ink);uiText('7 Oct 2026',1030,1021,24,TV.muted);uiText('UTC',1400,1021,24,TV.muted);uiText('log   auto',1750,1021,25,TV.muted);
+ uiText('Stock Screener     Pine Editor     Strategy Tester     Trading Panel',98,1065,24,TV.muted);
+ c.restore();
+}
 function priceCloud(t,phase=0){const texts=['$75K','$80K','$82K','$90K','$100K'];const pos=[[385,480,92],[960,595,142],[1510,430,96],[1460,790,66],[400,825,57]];pos.forEach(([x,y,size],i)=>{const start=TIMING.clips[3+Math.min(i,2)].start;const p=out((t-(phase?start:B[2]+i*.13))/.6);if(!p)return;c.save();c.globalAlpha=p*(i>2?.16:1);c.translate(x+Math.sin(t*.25+i)*23,y+Math.cos(t*.29+i)*12);c.scale(mix(.7,1,p),mix(.7,1,p));type(texts[i],0,0,size,i===1?IVORY:'#c3c1bb',500,'center');if(phase&&i<3){const times=[TIMING.clips[6].start,TIMING.clips[7].start,TIMING.clips[8].start];const a=out((t-times[i])/.4);c.globalAlpha*=a;type(['TONIGHT','FRIDAY','MONTH-END'][i],0,65,31,ORANGE,600,'center','monospace')}c.restore()})}
 function cards(t,gather=0){const rows=DATA.rows.filter(r=>r.strike>=78000&&r.strike<=88000).sort((a,b)=>a.strike-b.strike).slice(0,6);rows.forEach((r,i)=>{const col=i%3,row=Math.floor(i/3);const xx=160+col*560,yy=330+row*290;let x=mix(xx,sx(r.strike)-8,gather),y=mix(yy,sy(r.strike),gather);c.save();c.translate(x,y+Math.sin(t*.5+i)*9*(1-gather));c.rotate((i%2?1:-1)*.042*(1-gather));c.globalAlpha=1-gather*.4;const w=mix(480,14,gather),h=mix(224,14,gather);box(0,0,w,h,'#0b1014','#47545d',8*(1-gather));if(gather<.7){c.globalAlpha*=1-gather/ .7;type('POLYMARKET',24,47,26,'#94a6b7',600,'left','monospace');type('BTC above '+usd(r.strike),24,99,34,IVORY,600);type(pct(r.quote),24,164,55,ORANGE,650);type('Oct 8 · 16:00 UTC',24,202,27,MUTE,500,'left','monospace')}c.restore()})}
 function uiFrame(t,x=140,y=170,w=1640,h=880){box(x-2,y-32,w+4,h+36,'#0b0d0e','#646463',9);dot(x+24,y-15,5,'#f6465d');dot(x+43,y-15,5,'#f0b90b');dot(x+62,y-15,5,GREEN);c.save();c.beginPath();c.rect(x,y,w,h);c.clip();image('distribution',x,y,w,w*1000/1600);c.restore()}
 function chartShot(t){axes();settlement();curve(DATA.params,1,IVORY,true)}
 function compare(t,progress=1){axes();settlement();curve(DATA.previous,1,'#80817e',false,3);curve(DATA.params,progress,ORANGE,true,5);type('1h earlier',180,335,32,'#929390',600);type('Now',1735,335,32,ORANGE,650,'right');const k=smooth((t-B[10])/.8);line(sx(DATA.previousMedian),920,sx(mix(DATA.previousMedian,DATA.median,k)),920,ORANGE,4);dot(sx(DATA.previousMedian),920,6,'#80817e');dot(sx(mix(DATA.previousMedian,DATA.median,k)),920,7,ORANGE)}
 function draw(t){background(t);let i=0;while(i<16&&t>=B[i+1])i++;const start=B[i],end=B[i+1],local=t-start,p=clamp(local/(end-start));c.save();
- if(i===0){city(t,mix(.98,1.14,smooth(p)));c.save();const a=out(local/.3);c.globalAlpha=a;type('Everyone watches',960,901,65,IVORY,600,'center');type("Bitcoin's price",960,980,74,IVORY,650,'center');c.restore()}
- if(i===1){const z=mix(1.08,1.6,out(local/.65));city(t,z);c.fillStyle=`rgba(5,7,8,${out((local-.45)/.8)})`;c.fillRect(0,0,W,H);const a=out((local-.4)/.5);c.globalAlpha=a;type(usd(DATA.spot),960,510,215,IVORY,600,'center');enter('One number',960,725,83,t,start+.65,ORANGE,'center');line(960,785,960,882,IVORY,2);dot(960,906,8,IVORY)}
+ if(i===0){tradingChart(t);box(0,0,W,H,'rgba(5,7,8,.57)',null,0);[['EVERYONE WATCHES',380,48,IVORY,.12],["BITCOIN’S",540,125,IVORY,.65],['PRICE.',718,154,ORANGE,1.15]].forEach(([s,y,size,col,at])=>{const a=out((local-at)/.3);c.save();c.globalAlpha=a;c.translate(0,(1-a)*24);type(s,960,y,size,col,300,'center');c.restore()})}
+ if(i===1){tradingChart(t,smooth(local/.9));const a=out((local-.28)/.62);c.fillStyle=`rgba(5,7,8,${.57+.43*a})`;c.fillRect(0,0,W,H);c.globalAlpha=a;type(usd(DATA.spot),960,510,215,IVORY,600,'center');enter('One number',960,725,83,t,start+.65,ORANGE,'center');line(960,785,960,882,IVORY,2);dot(960,906,8,IVORY)}
  if(i===2){const a=out(local/.7);c.save();c.globalAlpha=1-a;type(usd(DATA.spot),960,510,215,IVORY,600,'center');c.restore();const labels=['ETF flows','Rates','Global liquidity','Macro data','Demand'];const positions=[[380,465,67],[1350,385,56],[1050,645,87],[380,835,53],[1510,815,63]];positions.forEach(([x,y,z],j)=>{const q=out((local-j*.12)/.8);c.save();c.globalAlpha=q;c.translate(x+Math.sin(t*.6+j)*22,y+Math.cos(t*.4+j)*17);c.scale(mix(.75,1,q),mix(.75,1,q));type(labels[j],0,0,z,j===2?IVORY:'#92979b',500,'center');c.restore()});enter('The market sees more',960,224,70,t,start+.1,IVORY,'center');for(let j=0;j<14;j++){const ang=j*.448,rad=mix(80,700,a);dot(960+Math.cos(ang)*rad,585+Math.sin(ang)*rad*.5,2,'#70675f')}}
  if(i===3){priceCloud(t,1);line(180,940,1740,940,'#3a312b',1);let a=out((t-TIMING.clips[8].start)/.45);c.globalAlpha=a;type('Different prices. Different horizons.',960,1000,35,MUTE,500,'center')}
  if(i===4){c.save();camera(960+Math.sin(local*.35)*30,540,1.02);cards(t);c.restore();enter('Scattered everywhere',960,197,80,t,start+.25,IVORY,'center')}
