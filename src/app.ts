@@ -30,6 +30,7 @@ import { narrativesRoutes } from './modules/narratives/narratives.routes.js';
 import { volatilityRoutes } from './modules/volatility/volatility.routes.js';
 import { insightsRoutes } from './modules/insights/insights.routes.js';
 import { holdersRoutes } from './modules/holders/holders.routes.js';
+import { optionsRoutes } from './options/options.routes.js';
 
 /**
  * Builds and wires the Fastify application. Kept separate from `server.ts` so it
@@ -101,7 +102,7 @@ export async function buildApp() {
       info: {
         title: 'Implied API',
         description:
-          'Transparent Polymarket analytics: observed market data plus documented derived and fitted measurements, without trading recommendations.',
+          'Transparent prediction-market and options analytics: observed market data plus documented derived and fitted measurements, without trading recommendations.',
         version: '0.1.0',
       },
       servers: [{ url: `http://localhost:${config.server.port}` }],
@@ -137,6 +138,7 @@ export async function buildApp() {
       await v1.register(narrativesRoutes);
       await v1.register(volatilityRoutes);
       await v1.register(insightsRoutes);
+      await v1.register(optionsRoutes);
     },
     { prefix: '/v1' },
   );

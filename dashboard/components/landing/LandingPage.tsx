@@ -39,7 +39,7 @@ export default function LandingPage() {
           <MarketField />
           <div className={s.heroCopy}>
             <h1 id="hero-title">See the odds<br />behind crypto<br />markets.</h1>
-            <p className={s.heroDescription}>Probability, volatility and market structure.<br className={s.desktopBreak} /> A quantitative perspective on crypto markets.</p>
+            <p className={s.heroDescription}>Prediction markets and crypto options.<br className={s.desktopBreak} /> One perspective on probability, volatility and risk.</p>
             <div className={s.heroActions}>
               <a href={contact} target="_blank" rel="noopener noreferrer" className={`${s.button} ${s.white}`}>Let’s talk markets <Arrow /></a>
               <Link className={s.quietLink} href={appUrl}>Explore Implied <Arrow /></Link>
@@ -99,7 +99,7 @@ export default function LandingPage() {
             <div className={s.platformCopy}>
               <p>Market-implied probabilities,<br />positioning and repricing.</p>
               <Link href={appUrl} className={s.textLink}>Open platform <Arrow /></Link>
-              <span className={s.sourceNote}>Built on prediction-market data.</span>
+              <span className={s.sourceNote}>Prediction markets + options · Polymarket, Deribit and Delta Exchange.</span>
             </div>
             <PlatformPreview />
           </div>
@@ -123,7 +123,7 @@ export default function LandingPage() {
           </div>
         </section>
       </main>
-      <footer className={s.footer}><Link href="/" aria-label="Implied home"><Wordmark /></Link><span>Probability <b>/</b> Distributions <b>/</b> Options</span></footer>
+      <footer className={s.footer}><Link href="/" aria-label="Implied home"><Wordmark /></Link><span>Prediction markets <b>/</b> Options <b>/</b> Probability</span></footer>
     </div>
   );
 }

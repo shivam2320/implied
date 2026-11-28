@@ -1,9 +1,9 @@
 import './globals.css';
 import type { Metadata } from 'next';
 
-const title = 'Implied · Prediction Market Intelligence';
+const title = 'Implied · Prediction Markets + Options';
 const description =
-  'See the odds behind Bitcoin. Explore market-implied probabilities, price ranges and positioning.';
+  'Crypto intelligence from prediction markets and options. Explore implied probabilities, distributions, price ranges and tails.';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://www.implied.live'),

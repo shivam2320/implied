@@ -5,9 +5,11 @@ import { api, tryApi } from '@/lib/api';
 import { decorateMetricHelpHtml } from '@/lib/metricHelp';
 import * as P from '@/lib/panels';
 import dynamic from 'next/dynamic';
+import type { ExpiryChoice } from './DistributionCurve';
 import MetricHelpDrawer, { MetricHelpButton } from './MetricHelp';
 const LevelsHeatmap = dynamic(() => import('./LevelsHeatmap'), { ssr: false });
 const DistributionCurve = dynamic(() => import('./DistributionCurve'), { ssr: false });
+const OptionsDistributionPanel = dynamic(() => import('./OptionsDistributionPanel'), { ssr: false });
 const TermStructureChart = dynamic(() => import('./TermStructureChart'), { ssr: false });
 const DistributionHistoryChart = dynamic(() => import('./DistributionHistoryChart'), { ssr: false });
 const PredictionMarketChain = dynamic(() => import('./PredictionMarketChain'), { ssr: false });
@@ -55,7 +57,7 @@ const SUBSECTIONS: Record<string, Subsection[]> = {
 
 const VIEW_META: Record<string, { title: string; description: string }> = {
   overview: { title: 'Market Overview', description: 'The market-implied BTC settlement outlook at a glance.' },
-  surface: { title: 'Probability Surface', description: 'Explore the implied price distribution, ranges, levels and tails.' },
+  surface: { title: 'Probability Surface', description: 'Explore prediction-market probabilities, price ranges, levels and tails.' },
   ladder: { title: 'Market Ladder', description: 'Compare market prices and model probabilities across BTC thresholds.' },
   repricing: { title: 'Repricing', description: 'See how BTC market probabilities are changing.' },
   holders: { title: 'Holder Positioning', description: 'See how covered wallet cohorts are positioned.' },
@@ -77,25 +79,25 @@ const H = ({ html, className }: { html: string; className?: string }) => (
   <div className={className} dangerouslySetInnerHTML={{ __html: decorateMetricHelpHtml(html) }} />
 );
 
-const SurfaceGuide = ({ kind }: { kind: 'probability' | 'distribution' }) => {
+const SurfaceGuide = ({ kind, options = false }: { kind: 'probability' | 'distribution'; options?: boolean }) => {
   const probability = kind === 'probability';
   return <article className="surface-guide">
     <h3>{probability ? 'How to read probability above price' : 'How to read the distribution'}</h3>
     <div className="surface-guide-grid">
-      <section><h4>What it shows</h4><p>{probability
+      <section><h4>What it shows</h4><p>{options ? 'The options-implied, risk-neutral distribution for BTC at the selected exchange expiry. It shows the center, ranges and tails priced into that options chain.' : probability
         ? 'For every price on the horizontal axis, the curve shows the market-implied chance that BTC will finish at or above that price on the selected settlement date. It is about the final settlement price—not whether BTC touches that level beforehand.'
         : 'This is the market-implied probability distribution for BTC at the selected settlement time. It shows the full range of possible outcomes, where they are centered and how widely uncertainty is spread around that center.'}</p></section>
-      <section><h4>How it is calculated</h4><p>{probability
+      <section><h4>How it is calculated</h4><p>{options ? 'A smooth, decreasing and convex option-price curve is fitted across strikes. Breeden–Litzenberger recovers the probability density from its curvature, with premiums normalized for the exchange’s contract conventions.' : probability
         ? 'Compatible Polymarket contracts for the same settlement are normalized into “finish above” probabilities and fitted into one continuous, decreasing curve. Green dots are raw terminal-market quotes. Touch, reach and other path-dependent contracts are excluded because they answer a different question.'
         : 'Compatible exact-settlement Polymarket contracts are combined into a fitted two-regime log-normal distribution. The fit turns separate strike probabilities into one continuous view while keeping the probabilities internally consistent across price levels.'}</p></section>
-      <section><h4>How to read it</h4><p>{probability
+      <section><h4>How to read it</h4><p>{options ? 'The median splits implied probability in half. Shaded bands contain the central 50% and 90%; the red area is the lower 5% tail. Hover to read the probability of finishing above a price. Curve height is density; probability is area under the curve.' : probability
         ? 'Pick a BTC price on the horizontal axis and follow it up to the curve; the vertical axis gives the chance of settling above it. Lower thresholds normally have higher probabilities. A rightward shift in an older-versus-current overlay means the market has moved toward higher settlement prices; a steeper section means probability is concentrated in a narrower price region.'
         : 'The median divides the distribution in half: 50% of outcomes lie below it and 50% above. The 50% range contains the central half of outcomes, while the 90% range contains most outcomes. Curve height shows relative concentration, but probability is the area under the curve. The red area highlights the realized-volatility downside region.'}</p></section>
       <section><h4>How it can be used</h4><p>{probability
         ? 'Use it to compare odds across strikes, estimate the probability of a custom settlement level, track how expectations are repricing and identify raw contracts that sit away from the fitted curve. Comparing expiries can also show how expectations change with time.'
         : 'Use it to compare the market’s expected center, uncertainty and downside balance across settlement dates or through time. The ranges can support scenario analysis and hedging research, while changes in shape can reveal widening uncertainty or asymmetric tail risk.'}</p></section>
     </div>
-    <p className="surface-guide-note">{probability
+    <p className="surface-guide-note">{options ? 'Options probabilities include risk premia and are not real-world forecasts. Compare the same expiry and check settlement indices; tails outside quoted strikes depend on the model.' : probability
       ? 'Important: this is a fitted estimate from available market prices. It can change with liquidity and new quotes, and it does not describe the path BTC may take before settlement or provide a trading recommendation.'
       : 'Support means the fitted probability of finishing above that level; resistance means the fitted probability of finishing below that level. These are distribution boundaries, not predictions that price will reverse there or trading signals.'}</p>
   </article>;
@@ -128,6 +130,8 @@ export default function Dashboard() {
   const [navOpen, setNavOpen] = useState(false);
   const [openNav, setOpenNav] = useState<string | null>(null);
   const [subsection, setSubsection] = useState('');
+  const [marketSection, setMarketSection] = useState<'prediction' | 'options'>('prediction');
+  const [distributionSource, setDistributionSource] = useState<'polymarket' | 'deribit' | 'delta'>('polymarket');
   const [timeWindow, setTimeWindow] = useState<'1h' | '4h' | '24h' | '7d'>('4h');
 
   // hydrate persisted prefs after mount (avoids SSR mismatch)
@@ -138,9 +142,12 @@ export default function Dashboard() {
     const requestedSeries = params.get('series') || '';
     const requestedWindow = params.get('window');
     const requestedSection = params.get('section') || '';
-    const resolvedView = VALID_VIEWS.has(requestedView) ? requestedView : 'overview';
+    const optionsSection = (params.get('market') || localStorage.getItem('imp_market_section')) === 'options';
+    const resolvedView = optionsSection ? 'surface' : VALID_VIEWS.has(requestedView) ? requestedView : 'overview';
     const availableSections = SUBSECTIONS[resolvedView] || [];
-    const resolvedSection = availableSections.some((item) => item.id === requestedSection) ? requestedSection : availableSections[0]?.id || '';
+    const resolvedSection = optionsSection ? 'surface-distribution' : availableSections.some((item) => item.id === requestedSection) ? requestedSection : availableSections[0]?.id || '';
+    setMarketSection(optionsSection ? 'options' : 'prediction');
+    setDistributionSource(optionsSection ? 'deribit' : 'polymarket');
     setAsset('BTC');
     setView(resolvedView);
     setSubsection(resolvedSection);
@@ -294,25 +301,35 @@ export default function Dashboard() {
     };
   }, [asset]);
 
-  const syncLocation = (nextAsset: string, nextView: string, nextSeries: string, nextWindow = timeWindow, nextSection = subsection) => {
+  const syncLocation = (nextAsset: string, nextView: string, nextSeries: string, nextWindow = timeWindow, nextSection = subsection, nextMarketSection = marketSection) => {
     const params = new URLSearchParams();
     params.set('asset', nextAsset);
     params.set('view', nextView);
-    if (nextSeries) params.set('series', nextSeries);
+    params.set('market', nextMarketSection);
+    if (nextSeries && nextMarketSection === 'prediction') params.set('series', nextSeries);
     if (nextView === 'repricing') params.set('window', nextWindow);
     if (nextSection && SUBSECTIONS[nextView]?.some((item) => item.id === nextSection)) params.set('section', nextSection);
     history.replaceState(null, '', `?${params.toString()}`);
   };
   const pickView = (v: string) => {
+    setMarketSection('prediction'); setDistributionSource('polymarket'); localStorage.setItem('imp_market_section', 'prediction');
     const nextSection = SUBSECTIONS[v]?.[0]?.id || '';
     setView(v); setNavOpen(false); localStorage.setItem('imp_view', v);
     setSubsection(nextSection);
     if (SUBSECTIONS[v]?.length) setOpenNav(v);
-    syncLocation(asset, v, seriesId, timeWindow, nextSection);
+    syncLocation(asset, v, seriesId, timeWindow, nextSection, 'prediction');
   };
   const pickSubsection = (parentView: string, id: string) => {
+    setMarketSection('prediction'); setDistributionSource('polymarket'); localStorage.setItem('imp_market_section', 'prediction');
     setView(parentView); setSubsection(id); setNavOpen(false); localStorage.setItem('imp_view', parentView);
-    syncLocation(asset, parentView, seriesId, timeWindow, id);
+    syncLocation(asset, parentView, seriesId, timeWindow, id, 'prediction');
+  };
+  const pickOptions = () => {
+    setMarketSection('options');
+    if (distributionSource === 'polymarket') setDistributionSource('deribit');
+    setView('surface'); setSubsection('surface-distribution'); setNavOpen(false); setOpenNav(null);
+    localStorage.setItem('imp_market_section', 'options');
+    syncLocation(asset, 'surface', '', timeWindow, 'surface-distribution', 'options');
   };
   const pickSeries = (nextSeries: string) => {
     setSeriesId(nextSeries);
@@ -339,24 +356,30 @@ export default function Dashboard() {
       {navOpen ? <button className="nav-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} /> : null}
       <nav className={'sidebar editorial-nav' + (navOpen ? ' open' : '')} aria-label="Analytics navigation">
         <div className="side-brand"><span className="brand-word">IMPLIED<span>.</span></span></div>
-        <div className="side-product">What prediction markets imply.</div>
+        <div className="side-product">Prediction markets + options.</div>
         <div className="nav-group">
-          <div className="side-group-label">Dashboard</div>
+          <div className="side-group-label">Prediction Markets</div>
           {NAV.map((item) => <div className="nav-entry" key={item.v}>
-            <div className={'navitem-row' + (view === item.v ? ' active' : '')}>
-              <button className="navitem navitem-main" onClick={() => pickView(item.v)} aria-current={view === item.v ? 'page' : undefined}>
+            <div className={'navitem-row' + (marketSection === 'prediction' && view === item.v ? ' active' : '')}>
+              <button className="navitem navitem-main" onClick={() => pickView(item.v)} aria-current={marketSection === 'prediction' && view === item.v ? 'page' : undefined}>
                 <span className="ic">{item.ic}</span><span>{item.label}</span>
               </button>
               {SUBSECTIONS[item.v]?.length ? <button className="navitem-expand" onClick={() => setOpenNav((current) => current === item.v ? null : item.v)} aria-expanded={openNav === item.v} aria-controls={`${item.v}-subsections`} aria-label={`${openNav === item.v ? 'Hide' : 'Show'} ${item.label} sections`}>
                 {openNav === item.v ? '−' : '+'}
               </button> : null}
             </div>
-            {openNav === item.v && SUBSECTIONS[item.v]?.length ? <div className="nav-subnav" id={`${item.v}-subsections`} aria-label={`${item.label} sections`}>
+            {marketSection === 'prediction' && openNav === item.v && SUBSECTIONS[item.v]?.length ? <div className="nav-subnav" id={`${item.v}-subsections`} aria-label={`${item.label} sections`}>
               {SUBSECTIONS[item.v].map((itemSection) => <button key={itemSection.id} className={'nav-subitem' + (view === item.v && subsection === itemSection.id ? ' active' : '')} onClick={() => pickSubsection(item.v, itemSection.id)}>
                 <span aria-hidden="true" />{itemSection.label}
               </button>)}
             </div> : null}
           </div>)}
+        </div>
+        <div className="nav-group">
+          <div className="side-group-label">Options</div>
+          <div className={'navitem-row' + (marketSection === 'options' ? ' active' : '')}>
+            <button className="navitem navitem-main" onClick={pickOptions} aria-current={marketSection === 'options' ? 'page' : undefined}>Distributions</button>
+          </div>
         </div>
         {/* Labs are intentionally hidden until the experimental pages are ready for the public dashboard. */}
         <div className="side-foot">
@@ -375,30 +398,30 @@ export default function Dashboard() {
             ))}
           </div>
           <div className="spacer" />
-          <div className="updated-at">{updated}</div>
+          <div className="updated-at">{marketSection === 'options' ? 'Deribit + Delta Exchange' : updated}</div>
           <button className="refresh-button" onClick={() => setRefreshTick((value) => value + 1)} aria-label="Refresh measurements">↻ <span>Refresh</span></button>
         </header>
 
-        <div className="context-bar editorial-nav">
+        {marketSection === 'prediction' ? <div className="context-bar editorial-nav">
           <label className="context-series">
-            <span>Settlement</span>
+            <span>Prediction-market settlement</span>
             <select value={selectedSeries} onChange={(e) => pickSeries(e.target.value)} disabled={!exactSeries.length}>
               {!exactSeries.length ? <option value="">No settlement available</option> : null}
               {exactSeries.map((row: any) => <option key={row.series_id} value={row.series_id}>{settlementLabel(row)}</option>)}
             </select>
           </label>
-        </div>
+        </div> : null}
 
-        {loadError ? <div className="system-banner error" role="alert">
+        {marketSection === 'prediction' && loadError ? <div className="system-banner error" role="alert">
           <div><strong>Data connection problem</strong><span>{loadError.message}</span></div>
           {loadError.status === 404 && seriesId ? <button onClick={() => pickSeries('')}>Use latest settlement</button> : null}
           <button onClick={() => setRefreshTick((value) => value + 1)}>Retry now</button>
         </div> : null}
-        {loading && !ad.dashboardBundle ? <div className="system-banner loading" role="status"><div><strong>Loading measurements</strong><span>Connecting to the canonical dashboard API…</span></div></div> : null}
+        {marketSection === 'prediction' && loading && !ad.dashboardBundle ? <div className="system-banner loading" role="status"><div><strong>Loading measurements</strong><span>Connecting to the canonical dashboard API…</span></div></div> : null}
 
         <main className="overview-theme">
           <div className="page-heading">
-            <div><div className="page-kicker">{asset}{activeSubsection ? ` · ${page.title}` : ''}</div><h1>{activeSubsection?.label || page.title}</h1><p>{page.description}</p></div>
+            <div><div className="page-kicker">{asset} · {marketSection === 'options' ? 'Options' : 'Prediction Markets'}</div><h1>{activeSubsection?.label || page.title}</h1><p>{marketSection === 'options' ? 'Explore options-implied distributions, price ranges and tails from Deribit and Delta Exchange.' : page.description}</p></div>
           </div>
 
           {/* views */}
@@ -427,7 +450,7 @@ export default function Dashboard() {
 
           <section className={'view' + (view === 'surface' ? ' active' : '')}>
             {subsection === 'surface-probability' ? <div className="dashboard-section-anchor" id="surface-probability"><div className="panel"><h3>Probability Above Price</h3><ProbabilitySurface snapshot={ad.distribution} history={ad.distributionHistory} markets={ad.allMarkets || []} /></div><SurfaceGuide kind="probability" /></div> : null}
-            {subsection === 'surface-distribution' ? <div className="dashboard-section-anchor" id="surface-distribution"><div className="panel"><h3>Probability Distribution</h3><DistributionCurve v2={ad.sentimentV2} snapshot={ad.distribution} editorial showDiagnostics={false} /></div><SurfaceGuide kind="distribution" /></div> : null}
+            {subsection === 'surface-distribution' ? <div className="dashboard-section-anchor" id="surface-distribution"><div className="panel"><h3>Probability Distribution</h3><OptionsDistributionPanel key={`${asset}:${marketSection}`} asset={asset} v2={ad.sentimentV2} snapshot={ad.distribution} source={distributionSource} onSourceChange={setDistributionSource} refreshTick={refreshTick} predictionExpiries={exactSeries.map((row: any) => ({ id: row.series_id, expiresAt: row.expires_at, label: settlementLabel(row) })).sort((a: ExpiryChoice, b: ExpiryChoice) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))} selectedPredictionExpiry={selectedSeries} onPredictionExpiryChange={pickSeries} /></div><SurfaceGuide kind="distribution" options={marketSection === 'options'} /></div> : null}
             {subsection === 'surface-term' ? <div className="dashboard-section-anchor" id="surface-term">
               <div className="grid cols-2">
                 <div className="panel"><h3>Distribution History</h3><DistributionHistoryChart history={ad.distributionHistory} /></div>

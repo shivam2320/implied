@@ -457,6 +457,23 @@ model PriceTick {
 // is the proprietary record that powers backtesting, surprise baselines and
 // distribution-evolution analytics. Unlike ExpectedPriceSnapshot (a short-lived
 // helper for the 24h shift) this is retained long-term.
+// Options-derived risk-neutral surfaces have their own schema and quality model.
+// Retain the normalized premiums and fitted basis in payload for replay/audit.
+model OptionsDistributionSnapshot {
+  id                  String   @id @default(cuid())
+  source              String
+  asset               String
+  expiresAt           DateTime
+  observedAt          DateTime
+  settlementReference String
+  modelVersion        String
+  payload             Json
+
+  @@unique([source, asset, expiresAt, settlementReference, observedAt, modelVersion], map: "options_distribution_identity")
+  @@index([asset, observedAt])
+  @@index([source, asset, expiresAt, observedAt])
+}
+
 model DistributionSnapshot {
   id           String   @id @default(cuid())
   asset        String

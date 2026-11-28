@@ -57,6 +57,11 @@ const EnvSchema = z.object({
   HOLDERS_SYNC_CONCURRENCY: z.coerce.number().int().positive().max(32).default(6),
   INGESTION_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(30_000),
   ANALYTICS_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),
+  OPTIONS_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+  OPTIONS_ASSETS: z.string().default('BTC,ETH'),
+  DERIBIT_API_URL: z.string().url().default('https://www.deribit.com/api/v2'),
+  DELTA_VENUE: z.enum(['india', 'global']).default('india'),
+  OPTIONS_USD_ANNUAL_RATE: z.coerce.number().min(-0.1).max(0.5).default(0),
 
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
   RATE_LIMIT_WINDOW: z.string().default('1 minute'),
@@ -115,6 +120,14 @@ export const config = {
     errorRetryMs: env.HOLDERS_ERROR_RETRY_MS,
     syncBatch: env.HOLDERS_SYNC_BATCH,
     syncConcurrency: env.HOLDERS_SYNC_CONCURRENCY,
+  },
+  options: {
+    enabled: env.OPTIONS_ENABLED,
+    assets: [...new Set(env.OPTIONS_ASSETS.split(',').map((v) => v.trim().toUpperCase()).filter((v) => ['BTC', 'ETH'].includes(v)))],
+    deribitUrl: env.DERIBIT_API_URL,
+    deltaVenue: env.DELTA_VENUE,
+    deltaUrl: env.DELTA_VENUE === 'india' ? 'https://api.india.delta.exchange' : 'https://api.delta.exchange',
+    annualRate: env.OPTIONS_USD_ANNUAL_RATE,
   },
   rateLimit: {
     max: env.RATE_LIMIT_MAX,

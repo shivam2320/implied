@@ -9,10 +9,13 @@ coverage/
 *.test.*
 !test/dashboardContract.test.ts
 !test/scenarioLab.test.ts
+!test/optionsDistribution.test.ts
+!test/optionsRoutes.test.ts
 *.md
 !KAMAL.md
 !SHIP_NOTES.md
 !docs/DASHBOARD_GUIDE.md
+!docs/options-distributions.md
 .claude
 
 # Kamal — never commit secrets
