@@ -9,12 +9,14 @@ their existing meaning.
 ## Setup
 
 Run `pnpm prisma:generate` and deploy the checked-in database migration with
-`pnpm prisma:deploy` before restarting the API and analytics worker. The normal
-analytics schedule collects and fits options chains. No trading credentials are
+`pnpm prisma:deploy` before restarting the API and worker. A dedicated
+`implied-options` queue collects and fits chains independently of prediction-market
+analytics, every `OPTIONS_INTERVAL_MS` (default 60 seconds). No trading credentials are
 needed. Set these environment variables as appropriate:
 
 ```dotenv
 OPTIONS_ENABLED=true
+OPTIONS_INTERVAL_MS=60000
 OPTIONS_ASSETS=BTC,ETH
 DELTA_VENUE=india
 DERIBIT_API_URL=https://www.deribit.com/api/v2
@@ -26,8 +28,13 @@ from `delta-india`. Only supported vanilla USD-quoted products are ingested. BTC
 and ETH are supported by the Deribit/Delta adapters; Derive and Paradex currently
 accept BTC only. Adapter support does not guarantee live usable coverage.
 Deribit instrument metadata is cached for an
-hour, Delta metadata for ten minutes; premiums are refreshed each analytics cycle.
+hour, Delta metadata for ten minutes; premiums are refreshed each options cycle.
 New instruments become visible on the next metadata refresh.
+
+The options queue is globally single-flight across worker replicas. Disable
+collection with `OPTIONS_ENABLED=false` and restart the worker to remove its
+schedule; already queued jobs also check the flag before fetching. Stop older
+worker binaries before rollout because they still collect within analytics.
 
 ## API
 

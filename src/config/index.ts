@@ -58,6 +58,7 @@ const EnvSchema = z.object({
   INGESTION_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(30_000),
   ANALYTICS_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),
   OPTIONS_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+  OPTIONS_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),
   OPTIONS_ASSETS: z.string().default('BTC,ETH'),
   DERIVE_API_URL: z.string().url().default('https://api.derive.xyz/v3'),
   DERIBIT_API_URL: z.string().url().default('https://www.deribit.com/api/v2'),
@@ -126,6 +127,7 @@ export const config = {
   },
   options: {
     enabled: env.OPTIONS_ENABLED,
+    intervalMs: env.OPTIONS_INTERVAL_MS,
     assets: [...new Set(env.OPTIONS_ASSETS.split(',').map((v) => v.trim().toUpperCase()).filter((v) => ['BTC', 'ETH'].includes(v)))],
     deriveUrl: env.DERIVE_API_URL,
     deribitUrl: env.DERIBIT_API_URL,

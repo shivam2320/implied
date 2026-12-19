@@ -5,8 +5,9 @@ import { closeRedis } from '../lib/redis.js';
 import { startEventSubscriber } from '../realtime/eventBus.js';
 import { createIngestionWorker } from './workers/ingestion.worker.js';
 import { createAnalyticsWorker } from './workers/analytics.worker.js';
+import { createOptionsWorker } from './workers/options.worker.js';
 import { registerSchedules } from './scheduler.js';
-import { closeQueues, enqueueIngestion, enqueueAnalytics } from './queues.js';
+import { closeQueues, enqueueIngestion, enqueueAnalytics, enqueueOptions } from './queues.js';
 import { startChainlinkTwapCollector } from '../ingestion/chainlinkTwap.collector.js';
 
 /**
@@ -20,13 +21,14 @@ async function main(): Promise<void> {
 
   const ingestionWorker = createIngestionWorker();
   const analyticsWorker = createAnalyticsWorker();
+  const optionsWorker = await createOptionsWorker();
 
   await registerSchedules();
 
-  // Kick an immediate cycle so a fresh environment has data without waiting for
-  // the first scheduled tick. Ingest first, then analytics shortly after.
+  // Options have their own immediate cycle; prediction analytics follow ingestion.
+  await enqueueOptions();
   await enqueueIngestion();
-  setTimeout(() => {
+  const initialAnalytics = setTimeout(() => {
     enqueueAnalytics().catch((err) => logger.error({ err }, 'initial analytics enqueue failed'));
   }, 3_000);
 
@@ -34,8 +36,9 @@ async function main(): Promise<void> {
 
   closeWithGrace({ delay: 10_000 }, async () => {
     logger.info('shutting down worker...');
+    clearTimeout(initialAnalytics);
     chainlinkTwapCollector.close();
-    await Promise.allSettled([ingestionWorker.close(), analyticsWorker.close()]);
+    await Promise.allSettled([ingestionWorker.close(), analyticsWorker.close(), optionsWorker.close()]);
     await closeQueues();
     await prisma.$disconnect();
     await closeRedis();

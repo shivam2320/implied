@@ -5,7 +5,6 @@ import { runAllAnalytics, publishRegimeIfChanged } from '../../analytics/analyti
 import { runSentimentCoreCycle } from '../../modules/insights/sentimentCore.service.js';
 import { evaluatePendingFits, evaluatePendingLevels } from '../../modules/insights/modelHealth.service.js';
 import { runNarratives } from '../../analytics/narrative.engine.js';
-import { runOptionsDistributionCycle } from '../../options/options.service.js';
 
 /**
  * Processes analytics jobs. Each job runs the full derived-intelligence pipeline:
@@ -21,11 +20,6 @@ export function createAnalyticsWorker(): Worker {
     QUEUE_NAMES.analytics,
     async () => {
       const assets = await runAllAnalytics();
-      try {
-        await runOptionsDistributionCycle();
-      } catch (err) {
-        logger.error({ err }, 'options distribution cycle failed (non-fatal)');
-      }
       const narratives = await runNarratives();
       await publishRegimeIfChanged();
       // Exact-settlement distribution core (including raw fit diagnostics) —

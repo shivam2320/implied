@@ -27,4 +27,5 @@ export const bullConnection: ConnectionOptions = fromUrl(config.redisUrl);
 export const QUEUE_NAMES = {
   ingestion: 'implied-ingestion',
   analytics: 'implied-analytics',
+  options: 'implied-options',
 } as const;

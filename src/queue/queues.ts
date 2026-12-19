@@ -1,5 +1,6 @@
 import { Queue } from 'bullmq';
 import { bullConnection, QUEUE_NAMES } from './connection.js';
+import { config } from '../config/index.js';
 
 /**
  * Queue handles + enqueue helpers. The API process can enqueue ad-hoc jobs
@@ -24,9 +25,15 @@ export const analyticsQueue = new Queue(QUEUE_NAMES.analytics, {
   defaultJobOptions,
 });
 
+export const optionsQueue = new Queue(QUEUE_NAMES.options, {
+  connection: bullConnection,
+  defaultJobOptions,
+});
+
 export const JOB = {
   pollMarkets: 'poll-markets',
   computeAnalytics: 'compute-analytics',
+  collectOptions: 'collect-options',
 } as const;
 
 export async function enqueueIngestion(): Promise<void> {
@@ -37,6 +44,11 @@ export async function enqueueAnalytics(): Promise<void> {
   await analyticsQueue.add(JOB.computeAnalytics, {}, { jobId: `analytics-${Date.now()}` });
 }
 
+export async function enqueueOptions(): Promise<void> {
+  if (!config.options.enabled) return;
+  await optionsQueue.add(JOB.collectOptions, {}, { jobId: `options-${Date.now()}` });
+}
+
 export async function closeQueues(): Promise<void> {
-  await Promise.allSettled([ingestionQueue.close(), analyticsQueue.close()]);
+  await Promise.allSettled([ingestionQueue.close(), analyticsQueue.close(), optionsQueue.close()]);
 }

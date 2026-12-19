@@ -80,8 +80,9 @@ prototype. Labs are hidden from navigation, not necessarily inaccessible.
 
 ## Priority gaps
 
-1. Options collection follows `runAllAnalytics()` in a shared worker job; an earlier
-   failure can prevent collection. Independent scheduling is phase 2 work.
+1. Options collection now has an independent queue/schedule with global concurrency
+   one; it no longer follows `runAllAnalytics()`. The worker process/event loop is
+   still shared. Hosted collection/recovery acceptance remains phase 2 work.
 2. Latest options responses cast stored payloads, while historical intelligence
    validates them. Quality and freshness semantics need a shared implementation.
 3. Rejected fits return `null`; durable per-expiry failure reasons are missing.
@@ -93,8 +94,8 @@ prototype. Labs are hidden from navigation, not necessarily inaccessible.
 
 ## Local release verification
 
-`pnpm test:integration` runs intelligence, pilot, brief and assembled API suites
-sequentially. The intelligence/pilot/brief suites require
+`pnpm test:integration` runs intelligence, pilot, brief, options worker and assembled
+API suites sequentially. The intelligence/pilot/brief/options-worker suites require
 `IMPLIED_INTEGRATION_TEST=1`, an explicit localhost database ending in `_test`, and
 an explicit localhost test Redis. Use `NODE_ENV=test`, `AUTH_DISABLED=false`,
 `API_KEYS=dev-local-key:institutional` and `RELEASE_API_KEY=dev-local-key` for the
@@ -128,12 +129,41 @@ These local results do not establish market-data availability or production read
 
 ## Release-scope boundary
 
-The starting working tree contains substantial existing implementation changes.
-In particular, the application imports untracked pilot, brief, trading and venue
-modules; its Prisma schema depends on the untracked pilot migration. A checkout of
+At the start of phase 1, the working tree contained substantial existing implementation changes.
+In particular, the application imported untracked pilot, brief, trading and venue
+modules; its Prisma schema depended on the untracked pilot migration. A checkout of
 only the baseline/documentation changes is not a complete application release.
 
 Preserve and review those changes separately. CI now exercises the existing pilot
 and brief tests, so their files and runtime dependencies must accompany any release
 that includes these registered routes. No broad staging, code relocation, database
 migration of existing services or deployment is part of phase 1.
+
+The phase 2 scheduling work started from a clean working tree. The earlier
+release-scope warning describes the phase 1 starting point, not uncommitted files
+remaining at the start of phase 2.
+
+## Phase 2A — Independent options collection
+
+Implemented in `src/queue/workers/options.worker.ts`, `scheduler.ts` and
+`worker.entry.ts`: a separate `implied-options` queue with configurable
+`OPTIONS_INTERVAL_MS`, global concurrency one across replicas, stable scheduler
+identity, disabled-source handling, startup enqueue and graceful worker draining.
+Prediction-market analytics no longer invoke options collection.
+
+Local verification on 19 December 2026, using isolated PostgreSQL 16 / Redis 8:
+
+- 342 unit tests and 26 integration tests passed.
+- The 7 new worker integration tests exercise schedule deduplication/cadence
+  replacement/removal, startup retry defaults, prediction-worker failure
+  isolation, global serialization across two workers, unexpected-error retry,
+  restart pickup, disabled collection and active-cycle shutdown.
+- Backend typecheck, lint, build and whitespace checks passed.
+- Venue calls were stubbed for worker tests; live feed/hosted recovery and
+  cross-process termination acceptance remain pending.
+
+Rollout requires stopping old workers before starting this version: old analytics
+workers do not participate in the new options queue's global concurrency limit.
+All three consumers still share a process/event loop. Per-venue errors remain
+isolated and retried on subsequent cycles; persisted failure reasons and unified
+quality handling are the next phase 2 work items.

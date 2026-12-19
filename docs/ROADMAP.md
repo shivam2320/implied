@@ -31,6 +31,11 @@ until inspected; configuration and historical verification are not deployment pr
 
 ## Phase 2 — Dependable distribution service
 
+In progress: phase 2A is locally complete, with independent options scheduling,
+global single-flight collection and 7 new worker integration tests.
+Rejection diagnostics, shared validation, reference-price
+provenance, operational monitoring and hosted acceptance remain subsequent work.
+
 Implementation order:
 
 1. Schedule options collection independently of prediction-market analytics;

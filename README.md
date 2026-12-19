@@ -384,8 +384,23 @@ in Redis):
 - `implied-ingestion` → poll markets every `INGESTION_POLL_INTERVAL_MS`
 - `implied-analytics` → recompute analytics + descriptive metric surfaces every
   `ANALYTICS_INTERVAL_MS`
+- `implied-options` → collect and fit options independently every `OPTIONS_INTERVAL_MS`
+  (default 60 seconds), with a separate startup enqueue
 
-Both workers are single-flight (`concurrency: 1`) to avoid overlapping writes.
+Workers use `concurrency: 1`; the options queue also enforces global concurrency
+of one across replicas. Its stable scheduler identity updates cadence without
+adding duplicate schedules. `OPTIONS_ENABLED=false` removes that schedule on
+restart, skips startup enqueue, and makes previously queued cycles no-ops.
+Unexpected cycle errors use three attempts with exponential backoff; isolated
+venue failures retain the last good data and are retried on the next cycle.
+All workers still share the worker process and event loop; this separates job
+dependencies, not process or CPU resources.
+
+On rollout, stop all older worker processes before starting the new worker:
+older binaries still collect options inside analytics and do not obey the new
+queue's concurrency limit. Drain active jobs during shutdown; do not run mixed
+old/new worker versions when single-flight collection is required.
+
 Ingestion writes a snapshot only when probability/volume move beyond a threshold
 (dedup), keeping the time-series dense with information and sparse with noise.
 
@@ -408,7 +423,7 @@ Ingestion writes a snapshot only when probability/volume move beyond a threshold
 
 ```bash
 pnpm test              # analytics, source contracts and dashboard unit tests
-pnpm test:integration  # intelligence, pilot, brief and assembled API suites
+pnpm test:integration  # intelligence, pilot, brief, options worker and API suites
 pnpm verify            # unit/integration tests, types, lint, builds, Prisma and diff checks
 ```
 
@@ -440,6 +455,7 @@ All env is validated at boot (see [`src/config`](src/config/index.ts)).
 | `REDIS_URL`                  | `redis://localhost:6379` | cache + pub/sub + BullMQ               |
 | `INGESTION_POLL_INTERVAL_MS` | `30000`                  | market poll cadence                    |
 | `ANALYTICS_INTERVAL_MS`      | `60000`                  | analytics cadence                      |
+| `OPTIONS_INTERVAL_MS`        | `60000`                  | independent options collection cadence |
 | `API_KEYS`                   | `dev-local-key:…`        | bootstrap keys `key:tier,…`            |
 | `AUTH_DISABLED`              | `false`                  | bypass auth for local hacking          |
 | `RATE_LIMIT_MAX`             | `300`                    | requests per window                    |
