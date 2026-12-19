@@ -11,7 +11,12 @@ coverage/
 !test/scenarioLab.test.ts
 !test/optionsDistribution.test.ts
 !test/optionsRoutes.test.ts
+!test/spotFreshness.test.ts
 *.md
+!PRODUCT.md
+!docs/CAPABILITIES.md
+!docs/ROADMAP.md
+!docs/WHAT-IS-IMPLIED.md
 !KAMAL.md
 !SHIP_NOTES.md
 !docs/DASHBOARD_GUIDE.md
@@ -26,3 +31,6 @@ monitoring/.env
 research/
 
 motion/
+
+# Isolated dashboard verification output
+**/.next-verification/

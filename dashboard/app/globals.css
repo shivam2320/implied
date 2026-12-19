@@ -342,3 +342,7 @@ tbody tr.click:focus-visible{background:var(--panel2)}
   .scenario-position{padding-top:52px}
 }
 @media(prefers-reduced-motion:reduce){.sidebar,.metric-help-drawer,.content{animation:none!important;transition:none!important}}
+
+/* Trade uses the available workspace rather than the report reading width. */
+main.trade-main{max-width:none;padding:20px 24px}
+@media(max-width:760px){main.trade-main{padding:16px 12px}}

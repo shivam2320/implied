@@ -461,6 +461,7 @@ model PriceTick {
 // Retain the normalized premiums and fitted basis in payload for replay/audit.
 model OptionsDistributionSnapshot {
   id                  String   @id @default(cuid())
+  recordedAt          DateTime? @default(dbgenerated("clock_timestamp()"))
   source              String
   asset               String
   expiresAt           DateTime
@@ -471,7 +472,8 @@ model OptionsDistributionSnapshot {
 
   @@unique([source, asset, expiresAt, settlementReference, observedAt, modelVersion], map: "options_distribution_identity")
   @@index([asset, observedAt])
-  @@index([source, asset, expiresAt, observedAt])
+  @@index([source, asset, expiresAt, observedAt], map: "OptionsDistributionSnapshot_source_asset_expiresAt_observedAt_i")
+  @@index([source, asset, expiresAt, modelVersion, observedAt, id], map: "options_intelligence_history")
 }
 
 model DistributionSnapshot {
@@ -493,6 +495,7 @@ model DistributionSnapshot {
 // reproduce every dashboard/API readout without rerunning the solver.
 model ImpliedDistributionSnapshot {
   id         String    @id @default(cuid())
+  recordedAt DateTime? @default(dbgenerated("clock_timestamp()"))
   asset      String
   bucket     String // daily | weekly | monthly | longer
   observedAt DateTime  @default(now())
@@ -524,7 +527,8 @@ model ImpliedDistributionSnapshot {
   dislocations   Json?
   modelVersion   String
 
-  @@unique([asset, expiresAt, observedAt])
+  @@unique([asset, expiresAt, observedAt, modelVersion], map: "implied_distribution_identity")
+  @@index([asset, expiresAt, modelVersion, observedAt, id], map: "implied_intelligence_history")
   @@index([asset, observedAt])
   @@index([asset, bucket, observedAt])
   @@index([asset, expiresAt, observedAt])
@@ -651,6 +655,25 @@ model ApiKey {
   lastUsedAt DateTime?
   createdAt  DateTime  @default(now())
   revokedAt  DateTime?
+  expiresAt  DateTime?
 
   @@index([active])
+}
+
+model PilotMonitor {
+  id                 String   @id @default(cuid())
+  ownerKeyId         String
+  source             String
+  expiresAt          DateTime
+  modelVersion       String
+  settlementReference String
+  baselineId         String
+  threshold          Float
+  operator           String
+  changePp           Float
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([ownerKeyId, createdAt])
+  @@unique([ownerKeyId, source, expiresAt, modelVersion, settlementReference, threshold, operator], map: "PilotMonitor_identity_key")
 }

@@ -1,4 +1,4 @@
-import { normalCdf } from '../analytics/sentimentCore/numeric.js';
+import { normalCdf, normalSurvivalStable } from '../analytics/sentimentCore/numeric.js';
 import type { DensityComponent, OptionChain, OptionsDistribution, OptionQuote } from './types.js';
 
 export const OPTIONS_MODEL_VERSION = 'bl-positive-basis-v1';
@@ -10,6 +10,12 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 export function optionsCdf(price: number, components: DensityComponent[]): number {
   if (price <= 0) return 0;
   return sum(components.map((c) => c.weight * normalCdf((Math.log(price) - c.mu) / c.sigma)));
+}
+
+/** Direct survival evaluation avoids cancellation for small upper-tail probabilities. */
+export function optionsSurvival(price: number, components: DensityComponent[]): number {
+  if (price <= 0) return 1;
+  return sum(components.map((c) => c.weight * normalSurvivalStable((Math.log(price) - c.mu) / c.sigma)));
 }
 
 export function optionsPdf(price: number, components: DensityComponent[]): number {
@@ -162,7 +168,9 @@ export function fitOptionsDistribution(chain: OptionChain): OptionsDistribution 
     assumptions: ['USD risk-neutral terminal distribution; not a real-world forecast.',
       'Nonnegative smooth lognormal basis; density equals discounted call-price curvature.',
       'Tails outside quoted strikes depend on the fitted basis.',
-      `Discount factor ${discount}; ${discount === 1 ? 'zero discount-rate convention' : 'configured annual USD rate'}.`,
+      `Discount factor ${discount}; ${['derive','paradex'].includes(chain.source) ? 'exchange discount factor' : discount === 1 ? 'zero discount-rate convention' : 'configured annual USD rate'}.`,
+      ...(chain.source === 'paradex' ? ['Settlement is the Paradex BTC-USD oracle 30-minute TWAP, paid in USDC; USD/USDC parity assumed.'] : []),
+      ...(chain.source === 'derive' ? ['Settlement is the Derive BTC-USD 30-minute TWAP, paid in USDC; USD/USDC parity assumed.'] : []),
       'Exchange settlement indices and averaging windows may differ from prediction-market resolution.'],
   };
 }

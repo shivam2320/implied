@@ -1,4 +1,4 @@
-export type OptionsSource = 'deribit' | 'delta-india' | 'delta-global';
+export type OptionsSource = 'paradex' | 'derive' | 'deribit' | 'delta-india' | 'delta-global';
 
 /** Premiums are USD per one unit of underlying, regardless of contract size. */
 export interface OptionQuote {

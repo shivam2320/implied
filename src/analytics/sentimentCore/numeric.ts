@@ -32,6 +32,15 @@ export function normalSurvival(x: number): number {
   return normalCdf(-x);
 }
 
+/** Stable tail for the versioned probability API; legacy fitter numerics stay unchanged. */
+export function normalSurvivalStable(x: number): number {
+  // Evaluate the erfc polynomial directly; 1-erf loses small tail probabilities.
+  const ax = Math.abs(x) / SQRT2;
+  const t = 1 / (1 + 0.3275911 * ax);
+  const tail = 0.5 * ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+  return x >= 0 ? tail : 1 - tail;
+}
+
 /** Log-odds. Caller should clamp p away from {0,1} first. */
 export function logit(p: number): number {
   return Math.log(p / (1 - p));

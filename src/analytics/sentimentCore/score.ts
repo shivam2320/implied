@@ -79,6 +79,7 @@ export interface FitInputProvenance {
     reference_source: string | null;
     reference_observed_at: string | null;
     barrier_checked_through: string | null;
+    contract_metadata?: MarketConstraint['contractMetadata'] | null;
   }>;
 }
 
@@ -105,6 +106,7 @@ export function fitInputProvenance(constraints: MarketConstraint[], nowMs: numbe
       reference_source: constraint.referenceSource ?? null,
       reference_observed_at: iso(constraint.referenceObservedAtMs),
       barrier_checked_through: iso(constraint.barrierCheckedThroughMs),
+      contract_metadata: constraint.contractMetadata ?? null,
     })),
   };
 }

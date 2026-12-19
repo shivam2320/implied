@@ -1,7 +1,7 @@
 # Options-derived distributions
 
-The Probability Surface → Distribution screen offers Prediction market, Deribit
-options and Delta Exchange options. Options distributions are risk-neutral USD
+The distribution explorer offers prediction markets and options sources including
+Deribit, Delta Exchange, Derive and Paradex. Options distributions are risk-neutral USD
 terminal-price distributions, not physical forecasts or calibrated equivalents of
 prediction-market probabilities. The overview and other Polymarket analytics keep
 their existing meaning.
@@ -23,7 +23,9 @@ OPTIONS_USD_ANNUAL_RATE=0
 
 `DELTA_VENUE=global` selects the Global API and persists `delta-global` separately
 from `delta-india`. Only supported vanilla USD-quoted products are ingested. BTC
-and ETH are supported initially. Deribit instrument metadata is cached for an
+and ETH are supported by the Deribit/Delta adapters; Derive and Paradex currently
+accept BTC only. Adapter support does not guarantee live usable coverage.
+Deribit instrument metadata is cached for an
 hour, Delta metadata for ten minutes; premiums are refreshed each analytics cycle.
 New instruments become visible on the next metadata refresh.
 
@@ -31,7 +33,7 @@ New instruments become visible on the next metadata refresh.
 
 `GET /v1/assets/BTC/options-distributions` returns the latest surface per source,
 exact expiry, settlement reference and current model version. Optional filters:
-`source=deribit|delta-india|delta-global` and an ISO `expires_at` timestamp. Normal
+`source=deribit|delta-india|delta-global|derive|paradex` and an ISO `expires_at` timestamp. Normal
 API authentication applies. No matching fit returns an empty list with explicit
 unavailability. Snapshots older than three minutes, including their oldest input
 quote, are labelled stale; expired series and snapshots older than a day are
@@ -43,6 +45,13 @@ strike coverage and probability outside the quoted strikes. Historical snapshots
 are persisted in `OptionsDistributionSnapshot`; existing Polymarket tables and
 model versions are unchanged. Individual venue failures are logged and do not
 overwrite the last good snapshot or interrupt other venues.
+
+BTC historical reads use `/v1/intelligence/BTC/distributions` with explicit
+source, expiry, model and `as_of`; they validate stored payloads and preserve
+snapshot IDs and recording times. The latest-surface endpoint currently uses
+a separate read/validation path. Unifying these paths, recording fit-rejection
+reasons, and adding separate reference-price timestamps are phase 2 work in the
+[roadmap](ROADMAP.md), not existing guarantees.
 
 ## Method
 

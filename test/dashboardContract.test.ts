@@ -313,9 +313,11 @@ test('dashboard navigation has one owner per measurement domain and persistent s
   ]) {
     assert.equal(source.includes(view), true, view);
   }
-  for (const hierarchy of ['const LABS:', 'SUBSECTIONS', 'pickSubsection', 'nav-subnav', 'nav-subitem', 'navitem-expand', 'aria-expanded={openNav === item.v}', 'aria-expanded={labsOpen}', "params.set('section', nextSection)"]) {
+  for (const hierarchy of ['const LABS:', 'SUBSECTIONS', 'pickSubsection', 'nav-subnav', 'nav-subitem', 'navitem-expand', 'aria-expanded={openNav === item.v}', "params.set('section', nextSection)"]) {
     assert.equal(source.includes(hierarchy), true, hierarchy);
   }
+  const sidebar = source.slice(source.indexOf('<nav '), source.indexOf('</nav>'));
+  assert.equal(sidebar.includes('LABS.map'), false, 'unreleased Labs must remain hidden');
   for (const subsection of ['surface-probability', 'surface-distribution', 'surface-term', 'surface-diagnostics', 'surface-levels']) {
     assert.equal(source.includes(subsection), true, subsection);
   }
@@ -328,7 +330,7 @@ test('dashboard navigation has one owner per measurement domain and persistent s
   for (const legacyView of ["view === 'volatility'", "view === 'positioning'", "view === 'smart'", "view === 'assets'", "view === 'divergences'"]) {
     assert.equal(source.includes(legacyView), false, legacyView);
   }
-  for (const context of ['className="context-bar"', '<span>Settlement</span>', 'series_options']) {
+  for (const context of ['className="context-bar editorial-nav"', '<span>Prediction-market settlement</span>', 'series_options']) {
     assert.equal(source.includes(context), true, context);
   }
   for (const removedClutter of ['live updates', '<span>Fit observed</span>', '<span>Model</span>', '<span>Canonical fit</span>', 'Metric provenance']) {
@@ -361,12 +363,12 @@ test('launch dashboard implements the remaining auditable product surfaces', () 
   const ladder = readFileSync(new URL('../dashboard/components/PredictionMarketChain.tsx', import.meta.url), 'utf8');
   const repricing = readFileSync(new URL('../dashboard/components/RepricingWorkspace.tsx', import.meta.url), 'utf8');
   const panels = readFileSync(new URL('../dashboard/lib/panels.ts', import.meta.url), 'utf8');
-  for (const invariant of ['Custom BTC threshold', 'Raw terminal quotes', "['1h', 1]", "['4h', 4]", "['24h', 24]", "market.structure?.basis === 'terminal'"]) assert.equal(surface.includes(invariant), true, invariant);
-  for (const invariant of ['sigma_ref_sqrt_tau', '1σ downside P', 'Math.exp(-referenceWidth)', "'<0.1%'"]) assert.equal(curve.includes(invariant), true, invariant);
+  for (const invariant of ['Enter BTC settlement price', 'Raw terminal quotes', "['1h', 1]", "['4h', 4]", "['24h', 24]", "market.structure?.basis === 'terminal'"]) assert.equal(surface.includes(invariant), true, invariant);
+  for (const invariant of ['sigma_ref_sqrt_tau', 'Realized-vol downside P', 'Math.exp(-referenceWidth)', "'<0.1%'"]) assert.equal(curve.includes(invariant), true, invariant);
   for (const invariant of ["'terminal'", "'barrier'", 'contract-drawer', 'selected_fit_input', 'fittedTerminalBelow', 'Full rule text is unavailable']) assert.equal(ladder.includes(invariant), true, invariant);
   for (const invariant of ['Strike / Settlement Heatmap', 'activeSummary.baseline.observed_at', 'needs an earlier snapshot', "'1h'", "'4h'", "'24h'", "'7d'"]) assert.equal(repricing.includes(invariant), true, invariant);
-  for (const invariant of ['renderCurrentAvailability', 'renderInputAudit', 'Methodology &amp; Limitations', 'selectedWindow={timeWindow}']) assert.equal(dashboard.includes(invariant), true, invariant);
-  for (const invariant of ["label: 'Whale'", "label: 'Dolphin'", "label: 'Shrimp'", 'smart score', 'historical wallet quantities', 'Holder-derived measurements withheld', 'rejection_reasons']) assert.equal(panels.includes(invariant), true, invariant);
+  for (const invariant of ['renderCurrentAvailability', 'renderInputAudit', '<MetricHelpDrawer />', 'selectedWindow={timeWindow}']) assert.equal(dashboard.includes(invariant), true, invariant);
+  for (const invariant of ["label: 'Whale'", "label: 'Dolphin'", "label: 'Shrimp'", 'smart score', 'wallet-side records across', 'h.captured_at', 'Holder-derived measurements withheld', 'rejection_reasons']) assert.equal(panels.includes(invariant), true, invariant);
 });
 
 test('model-health UI consumes statistical gates and preserves non-prescriptive semantics', () => {

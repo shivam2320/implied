@@ -42,6 +42,7 @@ export interface MarketConstraint {
   referenceSource?: string | null;
   referenceObservedAtMs?: number | null;
   barrierCheckedThroughMs?: number | null;
+  contractMetadata?: { title: string; ruleText: string | null; expiresAt: string };
 }
 
 /** Mixture parameters θ = (μ1, σ1, μ2, σ2, λ). */

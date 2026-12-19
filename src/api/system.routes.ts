@@ -22,6 +22,20 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       checks.postgres = false;
     }
     try {
+      await prisma.$queryRaw`SELECT "recordedAt" FROM "OptionsDistributionSnapshot" LIMIT 0`;
+      await prisma.$queryRaw`SELECT "recordedAt" FROM "ImpliedDistributionSnapshot" LIMIT 0`;
+      checks.distribution_schema = true;
+    } catch {
+      checks.distribution_schema = false;
+    }
+    try {
+      await prisma.$queryRaw`SELECT "id" FROM "PilotMonitor" LIMIT 0`;
+      await prisma.$queryRaw`SELECT "expiresAt" FROM "ApiKey" LIMIT 0`;
+      checks.pilot_schema = true;
+    } catch {
+      checks.pilot_schema = false;
+    }
+    try {
       checks.redis = (await redis.ping()) === 'PONG';
     } catch {
       checks.redis = false;

@@ -6,6 +6,8 @@ const DEFAULT_API_ORIGIN = process.env.NODE_ENV === 'production'
   : 'http://localhost:4000';
 const API_ORIGIN = (process.env.API_ORIGIN || DEFAULT_API_ORIGIN).replace(/\/+$/, '');
 const nextConfig = {
+  // Isolate verification builds from a running development server's cache.
+  distDir: process.env.IMPLIED_NEXT_DIST_DIR || '.next',
   reactStrictMode: true,
   // Proxy API + websocket to the Implied backend so the browser talks same-origin
   // (no CORS). Point API_ORIGIN at the deployed backend in production.

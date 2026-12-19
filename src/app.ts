@@ -16,6 +16,7 @@ import {
 
 import { config } from './config/index.js';
 import { logger } from './lib/logger.js';
+import { AppError } from './lib/errors.js';
 import { redis } from './lib/redis.js';
 
 import { authPlugin } from './plugins/auth.js';
@@ -31,6 +32,8 @@ import { volatilityRoutes } from './modules/volatility/volatility.routes.js';
 import { insightsRoutes } from './modules/insights/insights.routes.js';
 import { holdersRoutes } from './modules/holders/holders.routes.js';
 import { optionsRoutes } from './options/options.routes.js';
+import { monitorRoutes } from './intelligence/monitors.js';
+import { intelligenceRoutes } from './intelligence/routes.js';
 
 /**
  * Builds and wires the Fastify application. Kept separate from `server.ts` so it
@@ -47,10 +50,6 @@ export async function buildApp() {
     disableRequestLogging: config.isProd ? false : true,
     genReqId: (req) => (req.headers['x-request-id'] as string) ?? cryptoRandomId(),
   }).withTypeProvider<ZodTypeProvider>();
-
-  // Zod as the validator + serializer for all routes.
-  app.setValidatorCompiler(validatorCompiler);
-  app.setSerializerCompiler(serializerCompiler);
 
   await app.register(errorHandlerPlugin);
 
@@ -75,12 +74,8 @@ export async function buildApp() {
     redis,
     keyGenerator: (req) => req.auth?.keyId ?? req.ip,
     allowList: (req) => req.routeOptions.config?.public === true || req.routeOptions.url === '/metrics',
-    errorResponseBuilder: (_req, ctx) => ({
-      error: {
-        code: 'RATE_LIMITED',
-        message: `Rate limit exceeded, retry in ${Math.ceil(ctx.ttl / 1000)}s`,
-      },
-    }),
+    errorResponseBuilder: (_req, ctx) => new AppError(ctx.statusCode, 'RATE_LIMITED',
+      `Rate limit exceeded, retry in ${Math.ceil(ctx.ttl / 1000)}s`),
   });
 
   // Backpressure: shed load with 503 when the event loop / memory is saturated.
@@ -132,6 +127,9 @@ export async function buildApp() {
   await app.register(systemRoutes);
   await app.register(
     async (v1) => {
+      // Infrastructure plugins use JSON Schema; application routes use Zod.
+      v1.setValidatorCompiler(validatorCompiler);
+      v1.setSerializerCompiler(serializerCompiler);
       await v1.register(marketsRoutes);
       await v1.register(holdersRoutes);
       await v1.register(assetsRoutes);
@@ -139,6 +137,8 @@ export async function buildApp() {
       await v1.register(volatilityRoutes);
       await v1.register(insightsRoutes);
       await v1.register(optionsRoutes);
+      await v1.register(intelligenceRoutes);
+      await v1.register(monitorRoutes);
     },
     { prefix: '/v1' },
   );

@@ -86,7 +86,14 @@ test('atomic dashboard response is internally exact-series consistent', async ()
   assert.ok(Array.isArray(bundle.series_options));
 
   if (bundle.availability.status === 'unavailable') {
-    assert.equal(bundle.scope.series_id, null);
+    if (bundle.availability.reason_code === 'no_canonical_fit') assert.equal(bundle.scope.series_id, null);
+    else {
+      assert.match(bundle.scope.series_id, /^BTC:\d+$/);
+      assert.equal(bundle.distribution, null);
+      assert.equal(bundle.sentiment_core, null);
+      assert.equal(bundle.tail_surface, null);
+      assert.ok(Array.isArray(bundle.raw_markets));
+    }
     assert.equal(bundle.market_state, null);
     assert.equal(bundle.featured_metrics, null);
     return;
@@ -133,9 +140,21 @@ test('all dashboard auxiliary request groups resolve through the assembled app',
     ],
   } as const;
 
+  const dashboard = json(await get('/v1/assets/BTC/dashboard?limit=2')).data;
+  const priceCount = await prisma.priceTick.count({ where: { asset: 'BTC', at: { gte: new Date(Date.now() - 7 * 86_400_000) } } });
   for (const [group, endpoints] of Object.entries(endpointGroups)) {
     for (const endpoint of endpoints) {
       const response = await get(endpoint);
+      // An empty database has no anchor distribution; this endpoint deliberately
+      // returns NOT_FOUND rather than inventing a cross-asset comparison.
+      if (endpoint.startsWith('/v1/cross-asset/market-states') && dashboard.availability.status === 'unavailable') {
+        assertErrorEnvelope(response, 404, 'NOT_FOUND');
+        continue;
+      }
+      if (endpoint.startsWith('/v1/contagion') && priceCount === 0) {
+        assertErrorEnvelope(response, 404, 'NOT_FOUND');
+        continue;
+      }
       assert.equal(response.statusCode, 200, `${group}: ${endpoint}: ${response.body}`);
       assert.ok(Object.hasOwn(json(response), 'data'), `${group}: ${endpoint} lacks data envelope`);
     }

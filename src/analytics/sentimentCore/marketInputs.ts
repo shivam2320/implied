@@ -220,6 +220,7 @@ export function buildConstraints(input: BuildConstraintsInput): MarketConstraint
       referenceSource: raw.referenceSource ?? null,
       referenceObservedAtMs: raw.referenceObservedAtMs ?? null,
       barrierCheckedThroughMs: raw.barrierCheckedThroughMs ?? null,
+      contractMetadata: { title: raw.title, ruleText: raw.description ?? null, expiresAt: new Date(raw.expiryMs).toISOString() },
     });
   }
 

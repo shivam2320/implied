@@ -1,16 +1,21 @@
 # Implied
 
-**Real-time crypto prediction-market intelligence engine.** Implied ingests
-prediction markets from Polymarket and transforms raw probabilities into
-**implied distributions, ranges, dispersion, skew, repricing, flow and market
-structure measurements** — exposed through an API-first, low-latency,
-event-driven backend.
+**Institutional market-implied probability data and intelligence.** Implied
+transforms prediction-market and options-market prices into inspectable
+**distributions, ranges, tails, repricing and market-structure measurements**,
+delivered through an API and research dashboard.
 
 The public product is descriptive: it does not publish entries, position
 directions or trading recommendations.
 
-This is an API-first intelligence platform with a bundled dashboard: think
-Bloomberg/Kaiko/Amberdata-style quant tooling built from prediction-market data.
+Licensed distribution overlays for trading terminals are the next integration
+direction. Implied supplies calculations, data, provenance and quality states;
+Shape is the separate trading-terminal brand.
+
+Start with the [capability baseline](docs/CAPABILITIES.md) for implementation and
+verification boundaries, [product positioning](PRODUCT.md), and the
+[development roadmap](docs/ROADMAP.md). The existing Trade workspace is prototype
+work pending a product-boundary decision, not a shipped institutional offering.
 
 ---
 
@@ -74,7 +79,7 @@ independently. They communicate only through Postgres (state) and Redis
 
 | Concern        | Choice                                              |
 | -------------- | --------------------------------------------------- |
-| Runtime        | Node.js 20+ · TypeScript (ESM, strict)              |
+| Runtime        | Node.js 24+ · TypeScript (ESM, strict)              |
 | HTTP framework | Fastify 5 (low-latency, schema-first)               |
 | Validation     | Zod + `fastify-type-provider-zod` (DTOs + OpenAPI)  |
 | Database       | PostgreSQL + Prisma ORM                             |
@@ -257,6 +262,12 @@ Base path `/v1`. All routes require `x-api-key` (or `Authorization: Bearer`).
 | GET    | `/assets/:asset/market-state` | Canonical exact-settlement market-state measurements  |
 | GET    | `/assets/:asset/distribution` | Reconstructible fitted terminal-price distribution    |
 | GET    | `/assets/:asset/dashboard` | Atomic exact-settlement dashboard contract, including immutable fit-input provenance and timestamped current raw-chain quotes |
+| GET    | `/assets/:asset/options-distributions` | Latest options distributions by source and exact expiry |
+| GET    | `/intelligence/BTC/series`, `/status` | Historical-series discovery and current source readiness |
+| GET    | `/intelligence/BTC/distributions`, `/intelligence/BTC/distributions/:id` | Point-in-time history and immutable snapshot retrieval |
+| GET    | `/intelligence/BTC/distributions/:id/probability`, `/intelligence/BTC/comparison` | Terminal probabilities and compatibility-gated cross-source comparison |
+| GET    | `/intelligence/BTC/brief` | Options research brief with historical changes |
+| GET/POST/DELETE | `/pilot/monitors`, `/pilot/monitors/:id`, `/pilot/monitors/:id/reset` | Private saved BTC questions: list/create, delete, and reset |
 | GET    | `/cross-asset/market-states` | Market states aligned by exact settlement, analytics cycle and model version; missing assets remain unavailable |
 | GET    | `/assets/:asset/term-structure` | Exact-settlement term structure                       |
 | GET    | `/assets/:asset/featured-metrics` | Featured measurements; recommendation is always null |
@@ -396,17 +407,25 @@ Ingestion writes a snapshot only when probability/volume move beyond a threshold
 ### Release verification
 
 ```bash
-pnpm test        # deterministic analytics and source-contract tests
-pnpm test:api    # assembled Fastify app against local PostgreSQL + Redis
-pnpm verify      # tests, API integration, types, lint, builds, Prisma and diff checks
+pnpm test              # analytics, source contracts and dashboard unit tests
+pnpm test:integration  # intelligence, pilot, brief and assembled API suites
+pnpm verify            # unit/integration tests, types, lint, builds, Prisma and diff checks
 ```
 
-`pnpm test:api` uses `RELEASE_API_KEY` when set and otherwise the local
-`dev-local-key`. It exercises the atomic dashboard contract and every auxiliary
-HTTP request group used by the dashboard. Browser verification is the final
-release step after `pnpm verify`: load the production dashboard, traverse every
-navigation page, change asset and exact settlement, and confirm that the browser
-console and failed-request list remain empty.
+`pnpm test:integration` and `pnpm verify` require an explicitly provisioned,
+migration-managed **isolated test database and Redis**, not the normal `.env`
+services. Set `IMPLIED_INTEGRATION_TEST=1`, a localhost `DATABASE_URL` whose database
+name ends in `_test`, a localhost test `REDIS_URL`, `NODE_ENV=test`,
+`AUTH_DISABLED=false`, `API_KEYS=dev-local-key:institutional` and
+`RELEASE_API_KEY=dev-local-key`. Generate Prisma and apply migrations to that test
+database before running. The suites run sequentially to avoid shared-database
+fixture interference. CI provisions PostgreSQL 16 and Redis 8 and runs this same
+integration command.
+
+`pnpm test:api` remains available separately for the atomic dashboard contract.
+Hosted acceptance is a separate release gate: schema readiness, authenticated
+access, fresh source data, recovery and the pilot workflow must be checked on the
+intended deployment. Local test results do not establish hosted readiness.
 
 ---
 

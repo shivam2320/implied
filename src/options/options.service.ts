@@ -12,9 +12,9 @@ const client = new OptionsExchangeClient(config.options);
 export async function runOptionsDistributionCycle(): Promise<void> {
   if (!config.options.enabled) return;
   for (const asset of config.options.assets) {
-    const results = await Promise.allSettled([client.deribit(asset), client.delta(asset)]);
+    const results = await Promise.allSettled([client.deribit(asset), client.delta(asset), client.derive(asset), client.paradex(asset)]);
     for (const [index, result] of results.entries()) {
-      const source = index === 0 ? 'deribit' : `delta-${config.options.deltaVenue}`;
+      const source = ['deribit', `delta-${config.options.deltaVenue}`, 'derive', 'paradex'][index];
       if (result.status === 'rejected') {
         logger.warn({ err: result.reason, source, asset }, 'options feed unavailable');
         continue;
@@ -55,7 +55,7 @@ export async function getOptionsDistributions(asset: string, source?: OptionsSou
   return {
     asset, model_version: OPTIONS_MODEL_VERSION,
     availability: distributions.some((d) => d.availability === 'available') ? 'available' : 'unavailable',
-    sources: (source ? [source] : ['deribit', `delta-${config.options.deltaVenue}`]).map((venue) => ({
+    sources: (source ? [source] : ['deribit', `delta-${config.options.deltaVenue}`, 'derive', 'paradex']).map((venue) => ({
       source: venue,
       status: !config.options.enabled ? 'disabled' : distributions.some((d) => d.source === venue && d.availability === 'available') ? 'available' : 'unavailable',
     })),

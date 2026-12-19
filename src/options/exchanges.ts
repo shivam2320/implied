@@ -1,3 +1,5 @@
+import { paradexChains } from './paradex.js';
+import { deriveChains } from './derive.js';
 import { z } from 'zod';
 import type { OptionChain, OptionsSource } from './types.js';
 
@@ -35,7 +37,7 @@ async function request(url: string, fetcher: Fetcher): Promise<{ result: unknown
   return { result: body.result, meta: body.meta };
 }
 
-function records<T>(data: unknown, schema: z.ZodType<T, z.ZodTypeDef, unknown>): T[] {
+function records<T>(data: unknown, schema: z.ZodType<T, unknown>): T[] {
   if (!Array.isArray(data)) throw new Error('Options feed result is not an array');
   return data.flatMap((row) => { const p = schema.safeParse(row); return p.success ? [p.data] : []; });
 }
@@ -49,7 +51,13 @@ export class OptionsExchangeClient {
   private instruments = new Map<string, { fetchedAt: number; rows: Instrument[] }>();
   private products: { fetchedAt: number; rows: Product[] } | null = null;
 
-  constructor(private readonly settings: { deribitUrl: string; deltaUrl: string; deltaVenue: 'india' | 'global'; annualRate: number }, private readonly fetcher: Fetcher = fetch) {}
+  constructor(private readonly settings: { deriveUrl?: string; deribitUrl: string; deltaUrl: string; deltaVenue: 'india' | 'global'; annualRate: number }, private readonly fetcher: Fetcher = fetch) {}
+
+  async paradex(asset: string): Promise<OptionChain[]> { return paradexChains(asset, this.fetcher); }
+
+  async derive(asset: string): Promise<OptionChain[]> {
+    return deriveChains(asset, this.settings.deriveUrl ?? 'https://api.derive.xyz/v3', this.fetcher);
+  }
 
   async deribit(asset: string): Promise<OptionChain[]> {
     const url = this.settings.deribitUrl;

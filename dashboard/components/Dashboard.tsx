@@ -7,6 +7,8 @@ import * as P from '@/lib/panels';
 import dynamic from 'next/dynamic';
 import type { ExpiryChoice } from './DistributionCurve';
 import MetricHelpDrawer, { MetricHelpButton } from './MetricHelp';
+const TradeWorkspace = dynamic(() => import('./TradeWorkspace'), { ssr: false });
+const IntelligenceWorkspace = dynamic(() => import('./IntelligenceWorkspace'), { ssr: false });
 const LevelsHeatmap = dynamic(() => import('./LevelsHeatmap'), { ssr: false });
 const DistributionCurve = dynamic(() => import('./DistributionCurve'), { ssr: false });
 const OptionsDistributionPanel = dynamic(() => import('./OptionsDistributionPanel'), { ssr: false });
@@ -69,7 +71,7 @@ const VIEW_META: Record<string, { title: string; description: string }> = {
   live: { title: 'Live Measurements', description: 'A realtime feed of market and distribution changes.' },
 };
 
-const VALID_VIEWS = new Set([...NAV.map((item) => item.v), ...LABS.map((item) => item.v)]);
+const VALID_VIEWS = new Set(['trade', 'intelligence', ...NAV.map((item) => item.v), ...LABS.map((item) => item.v)]);
 const LEGACY_VIEW_MAP: Record<string, string> = {
   distribution: 'surface', levels: 'surface', sentiment: 'surface',
   chain: 'ladder', flow: 'repricing', health: 'quality', cross: 'overview',
@@ -118,7 +120,7 @@ async function fetchNamed(specs: RequestSpec[], signal: AbortSignal): Promise<Re
 
 export default function Dashboard() {
   const [asset, setAsset] = useState('BTC');
-  const [view, setView] = useState('overview');
+  const [view, setView] = useState('intelligence');
   const [seriesId, setSeriesId] = useState('');
   const [updated, setUpdated] = useState('—');
   const [loading, setLoading] = useState(true);
@@ -131,19 +133,19 @@ export default function Dashboard() {
   const [openNav, setOpenNav] = useState<string | null>(null);
   const [subsection, setSubsection] = useState('');
   const [marketSection, setMarketSection] = useState<'prediction' | 'options'>('prediction');
-  const [distributionSource, setDistributionSource] = useState<'polymarket' | 'deribit' | 'delta'>('polymarket');
+  const [distributionSource, setDistributionSource] = useState<'polymarket' | 'deribit' | 'delta' | 'derive' | 'paradex'>('polymarket');
   const [timeWindow, setTimeWindow] = useState<'1h' | '4h' | '24h' | '7d'>('4h');
 
   // hydrate persisted prefs after mount (avoids SSR mismatch)
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    const requestedViewRaw = params.get('view') || localStorage.getItem('imp_view') || 'overview';
+    const requestedViewRaw = params.get('view') || localStorage.getItem('imp_view') || 'intelligence';
     const requestedView = LEGACY_VIEW_MAP[requestedViewRaw] || requestedViewRaw;
     const requestedSeries = params.get('series') || '';
     const requestedWindow = params.get('window');
     const requestedSection = params.get('section') || '';
     const optionsSection = (params.get('market') || localStorage.getItem('imp_market_section')) === 'options';
-    const resolvedView = optionsSection ? 'surface' : VALID_VIEWS.has(requestedView) ? requestedView : 'overview';
+    const resolvedView = requestedView === 'trade' ? 'trade' : optionsSection ? 'surface' : VALID_VIEWS.has(requestedView) ? requestedView : 'overview';
     const availableSections = SUBSECTIONS[resolvedView] || [];
     const resolvedSection = optionsSection ? 'surface-distribution' : availableSections.some((item) => item.id === requestedSection) ? requestedSection : availableSections[0]?.id || '';
     setMarketSection(optionsSection ? 'options' : 'prediction');
@@ -163,6 +165,7 @@ export default function Dashboard() {
   // page. Polling aligns with the 60-second fit cycle and aborts stale requests
   // when asset, settlement, view, or API key changes.
   useEffect(() => {
+    if (view === 'intelligence' || view === 'trade') return;
     const controller = new AbortController();
     let alive = true;
     let running = false;
@@ -214,7 +217,7 @@ export default function Dashboard() {
         setGd((previous: any) => ({ ...previous, ...nextGd }));
         if (alive) {
           setLoadError(null);
-          setUpdated('updated ' + new Date().toLocaleTimeString());
+          setUpdated(dashboardBundle?.as_of ? 'data as of ' + new Date(dashboardBundle.as_of).toLocaleString() : 'Live data unavailable');
         }
       } catch (error: any) {
         if (!alive || controller.signal.aborted || error?.name === 'AbortError') return;
@@ -356,7 +359,9 @@ export default function Dashboard() {
       {navOpen ? <button className="nav-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} /> : null}
       <nav className={'sidebar editorial-nav' + (navOpen ? ' open' : '')} aria-label="Analytics navigation">
         <div className="side-brand"><span className="brand-word">IMPLIED<span>.</span></span></div>
-        <div className="side-product">Prediction markets + options.</div>
+        <div className="side-product">Market-implied intelligence.</div>
+        <div className="nav-group"><div className={'navitem-row' + (view === 'trade' ? ' active' : '')}><button className="navitem navitem-main" onClick={() => pickView('trade')} aria-current={view === 'trade' ? 'page' : undefined}>Trade</button></div></div>
+        <div className="nav-group"><div className={'navitem-row' + (view === 'intelligence' ? ' active' : '')}><button className="navitem navitem-main" onClick={() => pickView('intelligence')} aria-current={view === 'intelligence' ? 'page' : undefined}>Probability intelligence</button></div></div>
         <div className="nav-group">
           <div className="side-group-label">Prediction Markets</div>
           {NAV.map((item) => <div className="nav-entry" key={item.v}>
@@ -398,11 +403,11 @@ export default function Dashboard() {
             ))}
           </div>
           <div className="spacer" />
-          <div className="updated-at">{marketSection === 'options' ? 'Deribit + Delta Exchange' : updated}</div>
+          <div className="updated-at">{view === 'trade' ? 'BTC · position preview' : view === 'intelligence' ? 'BTC · point-in-time records' : marketSection === 'options' ? 'Deribit + Delta Exchange' : updated}</div>
           <button className="refresh-button" onClick={() => setRefreshTick((value) => value + 1)} aria-label="Refresh measurements">↻ <span>Refresh</span></button>
         </header>
 
-        {marketSection === 'prediction' ? <div className="context-bar editorial-nav">
+        {view !== 'intelligence' && view !== 'trade' && marketSection === 'prediction' ? <div className="context-bar editorial-nav">
           <label className="context-series">
             <span>Prediction-market settlement</span>
             <select value={selectedSeries} onChange={(e) => pickSeries(e.target.value)} disabled={!exactSeries.length}>
@@ -412,14 +417,16 @@ export default function Dashboard() {
           </label>
         </div> : null}
 
-        {marketSection === 'prediction' && loadError ? <div className="system-banner error" role="alert">
+        {view !== 'intelligence' && view !== 'trade' && marketSection === 'prediction' && loadError ? <div className="system-banner error" role="alert">
           <div><strong>Data connection problem</strong><span>{loadError.message}</span></div>
           {loadError.status === 404 && seriesId ? <button onClick={() => pickSeries('')}>Use latest settlement</button> : null}
           <button onClick={() => setRefreshTick((value) => value + 1)}>Retry now</button>
         </div> : null}
-        {marketSection === 'prediction' && loading && !ad.dashboardBundle ? <div className="system-banner loading" role="status"><div><strong>Loading measurements</strong><span>Connecting to the canonical dashboard API…</span></div></div> : null}
+        {view !== 'intelligence' && view !== 'trade' && marketSection === 'prediction' && loading && !ad.dashboardBundle ? <div className="system-banner loading" role="status"><div><strong>Loading measurements</strong><span>Connecting to the canonical dashboard API…</span></div></div> : null}
+        {view !== 'intelligence' && view !== 'trade' && marketSection === 'prediction' && ad.dashboardBundle?.availability?.status === 'unavailable' ? <div className="system-banner" role="status"><div><strong>Live prediction-market data unavailable</strong><span>{ad.dashboardBundle.availability.message}</span></div></div> : null}
 
-        <main className="overview-theme">
+        <main className={`overview-theme${view === 'trade' ? ' trade-main' : ''}`}>
+          {view === 'trade' ? <TradeWorkspace refreshTick={refreshTick} /> : view === 'intelligence' ? <IntelligenceWorkspace refreshTick={refreshTick} /> : <>
           <div className="page-heading">
             <div><div className="page-kicker">{asset} · {marketSection === 'options' ? 'Options' : 'Prediction Markets'}</div><h1>{activeSubsection?.label || page.title}</h1><p>{marketSection === 'options' ? 'Explore options-implied distributions, price ranges and tails from Deribit and Delta Exchange.' : page.description}</p></div>
           </div>
@@ -543,6 +550,7 @@ export default function Dashboard() {
             </div>
           </section>
 
+          </>}
         </main>
       </div>
       <MetricHelpDrawer />

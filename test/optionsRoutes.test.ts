@@ -31,6 +31,10 @@ test('options API validates source/expiry and scopes reads by source, model, ass
     assert.equal(reads[0].where.modelVersion, OPTIONS_MODEL_VERSION);
     assert.equal(reads[0].where.expiresAt.equals.toISOString(), expiry);
     assert.deepEqual(reads[0].distinct, ['source', 'expiresAt', 'settlementReference']);
+    assert.equal((await app.inject('/v1/assets/BTC/options-distributions?source=derive')).statusCode, 200);
+    assert.equal(reads[1].where.source, 'derive');
+    assert.equal((await app.inject('/v1/assets/BTC/options-distributions?source=paradex')).statusCode, 200);
+    assert.equal(reads[2].where.source, 'paradex');
   } finally { prisma.optionsDistributionSnapshot.findMany = find; await app.close(); }
 });
 
@@ -54,6 +58,8 @@ test('a Deribit outage still allows Delta fits to be persisted with source ident
       return { strike, type, instrument: `${type}-${strike}`, observedAt: now, bid: Math.max(0.0001, price - 0.04), ask: price + 0.04 };
     })) };
   const deribit = mock.method(OptionsExchangeClient.prototype, 'deribit', async () => { throw new Error('venue unavailable'); });
+  const paradex = mock.method(OptionsExchangeClient.prototype, 'paradex', async () => []);
+  const derive = mock.method(OptionsExchangeClient.prototype, 'derive', async () => []);
   const delta = mock.method(OptionsExchangeClient.prototype, 'delta', async (asset: string) => [{ ...chain, asset }]);
   const batches: any[] = [];
   const persist = prisma.optionsDistributionSnapshot.createMany;
@@ -68,5 +74,5 @@ test('a Deribit outage still allows Delta fits to be persisted with source ident
       assert.equal(batch[0].payload.method, 'breeden_litzenberger');
       assert.ok(batch[0].payload.inputs.length >= 7);
     }
-  } finally { deribit.mock.restore(); delta.mock.restore(); prisma.optionsDistributionSnapshot.createMany = persist; }
+  } finally { deribit.mock.restore(); delta.mock.restore(); derive.mock.restore(); paradex.mock.restore(); prisma.optionsDistributionSnapshot.createMany = persist; }
 });

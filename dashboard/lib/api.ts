@@ -8,18 +8,24 @@ export function getKey(): string {
   return localStorage.getItem('imp_key') || ENV_API_KEY;
 }
 
-export interface ApiOptions { signal?: AbortSignal }
+export interface ApiOptions { signal?: AbortSignal; method?: 'GET' | 'POST' | 'DELETE'; body?: unknown }
 
 export async function api<T = any>(path: string, options: ApiOptions = {}): Promise<T> {
-  const r = await fetch('/v1' + path, { headers: { 'x-api-key': getKey() }, signal: options.signal });
+  const r = await fetch('/v1' + path, { method: options.method || 'GET', headers: { 'x-api-key': getKey(), ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}) }, signal: options.signal, ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}) });
   if (!r.ok) {
     let detail = '';
+    let details: unknown;
+    let code: string | undefined;
     try {
       const body = await r.json();
       detail = body?.error?.message || body?.message || '';
+      details = body?.error?.details;
+      code = body?.error?.code;
     } catch { /* response has no JSON error body */ }
     const e: any = new Error(detail || `Request failed (${r.status})`);
     e.status = r.status;
+    e.details = details;
+    e.code = code;
     throw e;
   }
   const j = await r.json();

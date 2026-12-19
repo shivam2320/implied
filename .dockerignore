@@ -13,8 +13,11 @@ dist
 .env.*
 *.log
 coverage
+work
 monitoring
 .claude
 *.md
 Dockerfile
 .dockerignore
+
+**/.next-verification

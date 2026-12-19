@@ -1,0 +1,1 @@
+self.__NEXT_FONT_MANIFEST="{\"pages\":{},\"app\":{\"/Users/shivamalekar/poly/implied/dashboard/app/page\":[\"static/media/ece426e343f97101-s.p.ttf\",\"static/media/d4af8204b85190e8-s.p.ttf\",\"static/media/5259ff3acd3c33ce-s.p.ttf\"]},\"appUsingSizeAdjust\":true,\"pagesUsingSizeAdjust\":false}"

@@ -1,0 +1,56 @@
+/*!****************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************!*\
+  !*** css ./node_modules/.pnpm/next@15.5.29_@types+node@20.14.10_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/next/dist/build/webpack/loaders/css-loader/src/index.js??ruleSet[1].rules[14].oneOf[5].use[2]!./node_modules/.pnpm/next@15.5.29_@types+node@20.14.10_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/next/dist/build/webpack/loaders/postcss-loader/src/index.js??ruleSet[1].rules[14].oneOf[5].use[3]!./components/DistributionExplorer.module.css ***!
+  \****************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************/
+.DistributionExplorer_workspace__Uaf6M { display: grid; grid-template-columns: minmax(240px,290px) minmax(0,1fr); grid-gap: 20px; gap: 20px; align-items: start; }
+.DistributionExplorer_plot__zGhdg { min-width: 0; }
+.DistributionExplorer_explorer__t_rsW { border: 1px solid var(--line); padding: 16px; margin: 0 0 20px; min-width: 0; }
+.DistributionExplorer_explorer__t_rsW legend { padding: 0 6px; color: var(--text); font-size: 13px; font-weight: 650; }
+.DistributionExplorer_controls__KZ5x_ { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: end; grid-gap: 12px; gap: 12px; }
+.DistributionExplorer_controls__KZ5x_ label, .DistributionExplorer_expiry__r1Ny4 { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; }
+.DistributionExplorer_controls__KZ5x_ label:first-child { grid-column: 1 / -1; }
+.DistributionExplorer_controls__KZ5x_ input, .DistributionExplorer_controls__KZ5x_ select, .DistributionExplorer_expiry__r1Ny4 select { padding: 9px 10px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 3px; font: inherit; max-width: 100%; min-width: 0; }
+.DistributionExplorer_controls__KZ5x_ input { width: 100%; font-feature-settings: "tnum"; font-variant-numeric: tabular-nums; }
+.DistributionExplorer_explorer__t_rsW button { background: transparent; color: var(--text); border: 1px solid var(--line); border-radius: 3px; padding: 8px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.DistributionExplorer_explorer__t_rsW button:hover { background: var(--panel2); border-color: #ff714f; }
+.DistributionExplorer_explorer__t_rsW :is(input,select,button):focus-visible { outline: 2px solid #ff714f; outline-offset: 3px; }
+.DistributionExplorer_controls__KZ5x_ input[aria-invalid=true] { border-color: var(--red); }
+.DistributionExplorer_reset__T5Vl3 { min-height: 36px; }
+.DistributionExplorer_sliders__WRhVZ { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); grid-gap: 16px; gap: 16px; margin: 16px 0; }
+.DistributionExplorer_sliders__WRhVZ label { display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.DistributionExplorer_explorer__t_rsW input[type=range] { width: 100%; accent-color: #ff714f; cursor: pointer; min-height: 24px; margin: 0; }
+.DistributionExplorer_explorer__t_rsW input[type=range]:disabled { cursor: default; opacity: .5; }
+.DistributionExplorer_result__u_BU5 { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
+.DistributionExplorer_result__u_BU5 strong { font-size: 24px; color: #ff714f; font-feature-settings: "tnum"; font-variant-numeric: tabular-nums; }
+.DistributionExplorer_result__u_BU5 span { font-size: 13px; line-height: 1.5; }
+.DistributionExplorer_hint__pxuK3 { font-size: 12px; line-height: 1.6; max-width: 75ch; margin: 8px 0 0; }
+.DistributionExplorer_error__a7RSt { color: var(--red); font-size: 12px; }
+.DistributionExplorer_presets__alAM6 { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
+.DistributionExplorer_expiry__r1Ny4 { margin-top: 16px; max-width: 480px; }
+.DistributionExplorer_expiry__r1Ny4 label { display: flex; flex-direction: column; gap: 6px; }
+.DistributionExplorer_plot__zGhdg svg { touch-action: pan-y; cursor: crosshair; }
+@media(max-width:1100px) { .DistributionExplorer_workspace__Uaf6M { grid-template-columns: minmax(0,1fr); } .DistributionExplorer_controls__KZ5x_ { grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); } .DistributionExplorer_controls__KZ5x_ label:first-child { grid-column: auto; } }
+@media(max-width:620px) { .DistributionExplorer_explorer__t_rsW { padding: 12px; } .DistributionExplorer_controls__KZ5x_ { grid-template-columns: repeat(2,minmax(0,1fr)); } .DistributionExplorer_controls__KZ5x_ label:first-child { grid-column: 1/-1; } .DistributionExplorer_result__u_BU5 { align-items: start; flex-direction: column; } }
+
+/*!********************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************!*\
+  !*** css ./node_modules/.pnpm/next@15.5.29_@types+node@20.14.10_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/next/dist/build/webpack/loaders/css-loader/src/index.js??ruleSet[1].rules[14].oneOf[5].use[2]!./node_modules/.pnpm/next@15.5.29_@types+node@20.14.10_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/next/dist/build/webpack/loaders/postcss-loader/src/index.js??ruleSet[1].rules[14].oneOf[5].use[3]!./components/OptionsDistributionPanel.module.css ***!
+  \********************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************/
+.OptionsDistributionPanel_root__Gz6ws { color: var(--text); }
+.OptionsDistributionPanel_controls__y4cug { display: flex; flex-wrap: wrap; gap: 16px 24px; margin-bottom: 16px; }
+.OptionsDistributionPanel_controls__y4cug label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; min-width: 0; }
+.OptionsDistributionPanel_controls__y4cug select { max-width: 100%; padding: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+.OptionsDistributionPanel_controls__y4cug select:focus-visible, .OptionsDistributionPanel_compare__oGXeC input:focus-visible, .OptionsDistributionPanel_notice__pyhmX button:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
+.OptionsDistributionPanel_controls__y4cug select:disabled { opacity: .65; }
+.OptionsDistributionPanel_chart__JDoYB { display: block; width: 100%; height: auto; color: var(--text); }
+.OptionsDistributionPanel_note__MVb0a { font-size: 12px; line-height: 1.6; max-width: 75ch; overflow-wrap: anywhere; }
+.OptionsDistributionPanel_notice__pyhmX { padding: 12px; border: 1px solid var(--gold); font-size: 12px; line-height: 1.6; }
+.OptionsDistributionPanel_notice__pyhmX button { background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; cursor: pointer; }
+.OptionsDistributionPanel_notice__pyhmX button:hover { background: var(--panel2); }
+.OptionsDistributionPanel_legend__ctojy { display: flex; flex-wrap: wrap; gap: 16px; margin: 0 0 12px; font-size: 12px; }
+.OptionsDistributionPanel_legend__ctojy span { display: inline-flex; align-items: center; gap: 6px; }
+.OptionsDistributionPanel_legend__ctojy i { width: 16px; height: 2px; }
+.OptionsDistributionPanel_compare__oGXeC { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; line-height: 1.5; }
+.OptionsDistributionPanel_compare__oGXeC input { accent-color: var(--teal); }
+.OptionsDistributionPanel_metrics__w_lpP { display: flex; flex-wrap: wrap; gap: 16px 32px; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.OptionsDistributionPanel_metrics__w_lpP dt { font-size: 12px; margin-bottom: 6px; }
+.OptionsDistributionPanel_metrics__w_lpP dd { font-size: 16px; font-weight: 600; margin: 0; font-feature-settings: "tnum"; font-variant-numeric: tabular-nums; }
+

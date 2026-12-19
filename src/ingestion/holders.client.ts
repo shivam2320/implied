@@ -64,7 +64,7 @@ const HoldersResponseSchema = z.object({
     question: z.string().nullable().optional(),
     status: z.string().nullable().optional(),
   }),
-  outcomes: z.record(z.object({ summary: OutcomeSummarySchema })),
+  outcomes: z.record(z.string(), z.object({ summary: OutcomeSummarySchema })),
 });
 
 export type MarketHolders = z.infer<typeof HoldersResponseSchema>;

@@ -35,6 +35,7 @@ import { persistImpliedDistributions } from './impliedDistribution.service.js';
 import { publishEvent } from '../../realtime/eventBus.js';
 import { RealtimeEvents } from '../../types/domain.js';
 import { IMPLIED_MODEL_VERSION } from '../../analytics/sentimentCore/config.js';
+import { isFreshObservation } from './freshness.js';
 
 const STATE_KEY = 'sentcore:state';
 const OUT_TTL_SEC = 600;
@@ -133,7 +134,7 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
   // Spot + trailing ticks per asset.
   const since = new Date(nowMs - REALIZED_VOL_DAYS * 86_400_000);
   const ticks = await prisma.priceTick.findMany({
-    where: { asset: { in: assets }, at: { gte: since } },
+    where: { asset: { in: assets }, at: { gte: since, lte: new Date(nowMs) } },
     orderBy: { at: 'asc' },
     select: { asset: true, price: true, source: true, at: true },
   });
@@ -144,8 +145,10 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
     const arr = ticksByAsset.get(t.asset) ?? [];
     arr.push({ at: t.at, price: t.price });
     ticksByAsset.set(t.asset, arr);
-    spotByAsset.set(t.asset, t.price); // ascending → last wins = latest
-    latestSpotByAsset.set(t.asset, { source: t.source, observedAt: t.at, price: t.price });
+    if (Number.isFinite(t.price) && t.price > 0 && isFreshObservation(t.at, nowMs)) {
+      spotByAsset.set(t.asset, t.price); // ascending → last fresh tick wins
+      latestSpotByAsset.set(t.asset, { source: t.source, observedAt: t.at, price: t.price });
+    }
   }
 
   const openByAsset = new Map<string, MarketRow[]>();
@@ -226,7 +229,11 @@ export async function getDebiasHealth(): Promise<unknown> {
 export async function getSentimentCore(asset: string, seriesId?: string): Promise<SentimentCoreSnapshot | null> {
   try {
     const cached = await redis.get(outKey(asset));
-    if (cached) return selectSeries(JSON.parse(cached) as SentimentCoreSnapshot, seriesId);
+    if (cached) {
+      const snapshot = JSON.parse(cached) as SentimentCoreSnapshot;
+      const nowMs = Date.now();
+      if (isFreshObservation(snapshot.ts, nowMs) && isFreshObservation(snapshot.spot_provenance?.observed_at, nowMs)) return selectSeries(snapshot, seriesId);
+    }
   } catch (err) {
     logger.warn({ err, asset }, 'sentiment-core: cache read failed, computing live');
   }
@@ -246,15 +253,15 @@ async function computeReadOnly(asset: string): Promise<SentimentCoreSnapshot | n
   const nowMs = Date.now();
   const [rows, latestTick, ticks] = await Promise.all([
     prisma.market.findMany({ where: { asset, status: 'OPEN' }, select: MARKET_SELECT }),
-    prisma.priceTick.findFirst({ where: { asset }, orderBy: { at: 'desc' }, select: { price: true, source: true, at: true } }),
+    prisma.priceTick.findFirst({ where: { asset, at: { lte: new Date(nowMs) } }, orderBy: { at: 'desc' }, select: { price: true, source: true, at: true } }),
     prisma.priceTick.findMany({
-      where: { asset, at: { gte: new Date(nowMs - REALIZED_VOL_DAYS * 86_400_000) } },
+      where: { asset, at: { gte: new Date(nowMs - REALIZED_VOL_DAYS * 86_400_000), lte: new Date(nowMs) } },
       orderBy: { at: 'asc' },
       select: { at: true, price: true },
     }),
   ]);
   const spot = latestTick?.price;
-  if (spot == null) return null;
+  if (spot == null || !Number.isFinite(spot) || spot <= 0 || !isFreshObservation(latestTick?.at, nowMs)) return null;
 
   const spotByAsset = new Map([[asset, spot]]);
   const ticksByAsset = new Map([[asset, ticks]]);

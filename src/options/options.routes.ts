@@ -4,7 +4,7 @@ import { AssetParam } from '../api/shared.schema.js';
 import { getOptionsDistributions } from './options.service.js';
 
 const Query = z.object({
-  source: z.enum(['deribit', 'delta-india', 'delta-global']).optional(),
+  source: z.enum(['derive', 'deribit', 'delta-india', 'delta-global', 'paradex']).optional(),
   expires_at: z.string().datetime({ offset: true }).optional(),
 });
 

@@ -1,0 +1,65 @@
+{
+  "components/Dashboard.tsx -> ./DistributionCurve": {
+    "id": "components/Dashboard.tsx -> ./DistributionCurve",
+    "files": [
+      "static/css/_app-pages-browser_components_DistributionCurve_tsx.css",
+      "static/chunks/_app-pages-browser_components_DistributionCurve_tsx.js"
+    ]
+  },
+  "components/Dashboard.tsx -> ./DistributionHistoryChart": {
+    "id": "components/Dashboard.tsx -> ./DistributionHistoryChart",
+    "files": [
+      "static/chunks/_app-pages-browser_components_DistributionHistoryChart_tsx.js"
+    ]
+  },
+  "components/Dashboard.tsx -> ./IntelligenceWorkspace": {
+    "id": "components/Dashboard.tsx -> ./IntelligenceWorkspace",
+    "files": [
+      "static/css/_app-pages-browser_components_IntelligenceWorkspace_tsx.css",
+      "static/chunks/_app-pages-browser_components_IntelligenceWorkspace_tsx.js"
+    ]
+  },
+  "components/Dashboard.tsx -> ./LevelsHeatmap": {
+    "id": "components/Dashboard.tsx -> ./LevelsHeatmap",
+    "files": [
+      "static/chunks/_app-pages-browser_components_LevelsHeatmap_tsx.js"
+    ]
+  },
+  "components/Dashboard.tsx -> ./OptionsDistributionPanel": {
+    "id": "components/Dashboard.tsx -> ./OptionsDistributionPanel",
+    "files": [
+      "static/css/_app-pages-browser_components_OptionsDistributionPanel_tsx.css",
+      "static/chunks/_app-pages-browser_components_OptionsDistributionPanel_tsx.js"
+    ]
+  },
+  "components/Dashboard.tsx -> ./PredictionMarketChain": {
+    "id": "components/Dashboard.tsx -> ./PredictionMarketChain",
+    "files": [
+      "static/chunks/_app-pages-browser_components_PredictionMarketChain_tsx.js"
+    ]
+  },
+  "components/Dashboard.tsx -> ./ProbabilitySurface": {
+    "id": "components/Dashboard.tsx -> ./ProbabilitySurface",
+    "files": [
+      "static/chunks/_app-pages-browser_components_ProbabilitySurface_tsx.js"
+    ]
+  },
+  "components/Dashboard.tsx -> ./RepricingWorkspace": {
+    "id": "components/Dashboard.tsx -> ./RepricingWorkspace",
+    "files": [
+      "static/chunks/_app-pages-browser_components_RepricingWorkspace_tsx.js"
+    ]
+  },
+  "components/Dashboard.tsx -> ./ScenarioLab": {
+    "id": "components/Dashboard.tsx -> ./ScenarioLab",
+    "files": [
+      "static/chunks/_app-pages-browser_components_ScenarioLab_tsx.js"
+    ]
+  },
+  "components/Dashboard.tsx -> ./TermStructureChart": {
+    "id": "components/Dashboard.tsx -> ./TermStructureChart",
+    "files": [
+      "static/chunks/_app-pages-browser_components_TermStructureChart_tsx.js"
+    ]
+  }
+}

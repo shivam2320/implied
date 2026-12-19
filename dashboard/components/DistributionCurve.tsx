@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { usd, num } from '@/lib/format';
 import { MetricHelpButton } from './MetricHelp';
 import styles from './DistributionExplorer.module.css';
@@ -11,8 +11,10 @@ import styles from './DistributionExplorer.module.css';
 type Component = { mu: number; sigma: number; weight: number };
 type Dist = ({ mu1: number; sigma1: number; mu2: number; sigma2: number; lambda: number; components?: never } | { components: Component[]; mu1?: never; sigma1?: never; mu2?: never; sigma2?: never; lambda?: never }) & { median: number; sigma_mix: number; sigma_ref_sqrt_tau: number };
 type Density = { components: Component[]; median: number; spot: number; strikeCount: number };
-type Overlay = { label: string; color: string; points: Array<{ price: number; density: number }> };
+type Overlay = { label: string; color: string; domain?: { min: number; max: number }; points: Array<{ price: number; density: number }> };
 export type ExpiryChoice = { id: string; expiresAt: string; label: string };
+export type DistributionQuestion = { kind: 'above' | 'below' | 'between' | 'outside' | 'percentile'; threshold: number | null; lower: number | null; upper: number | null; valid: boolean };
+type TradeControl = { kind: 'above' | 'below' | 'between' | 'outside'; low: number; high: number; onPrice: (handle: 'target' | 'lower' | 'upper', price: number) => void };
 type Scenario = 'above' | 'below' | 'between' | 'outside' | 'percentile';
 const probeColor = '#ff714f';
 const priceValue = (value: string) => value.trim() && Number(value) > 0 && Number(value) <= Number.MAX_SAFE_INTEGER ? Number(value) : null;
@@ -44,9 +46,12 @@ function niceTicks(lo: number, hi: number, n = 5): number[] {
 }
 const kUsd = (x: number) => { const a = Math.abs(x); return a >= 1000 ? '$' + (x / 1000).toFixed(a >= 100000 ? 0 : 1) + 'k' : '$' + x.toFixed(0); };
 
-const W = 760, HGT = 320, PADL = 16, PADR = 16, PADT = 48, PADB = 28;
+const HGT = 320, PADL = 16, PADR = 16, PADT = 48, PADB = 28;
 
-export default function DistributionCurve({ v2, snapshot, density, overlays = [], expiryChoices = [], selectedExpiry, onExpiryChange, editorial = false, showDiagnostics = true }: { v2: any; snapshot?: any; density?: Density; overlays?: Overlay[]; expiryChoices?: ExpiryChoice[]; selectedExpiry?: string; onExpiryChange?: (id: string) => void; editorial?: boolean; showDiagnostics?: boolean }) {
+export default function DistributionCurve({ v2, snapshot, density, overlays = [], expiryChoices = [], selectedExpiry, onExpiryChange, editorial = false, showDiagnostics = true, densityLabel, onQuestionChange, tradeControl }: { v2: any; tradeControl?: TradeControl; snapshot?: any; density?: Density; overlays?: Overlay[]; expiryChoices?: ExpiryChoice[]; selectedExpiry?: string; onExpiryChange?: (id: string) => void; editorial?: boolean; showDiagnostics?: boolean; densityLabel?: string; onQuestionChange?: (question: DistributionQuestion) => void }) {
+  const container=useRef<HTMLDivElement>(null),[plotWidth,setPlotWidth]=useState(760);
+  const W=tradeControl?plotWidth:760;
+  useEffect(()=>{if(!tradeControl||!container.current)return;const ro=new ResizeObserver(([entry])=>setPlotWidth(Math.max(280,entry!.contentRect.width)));ro.observe(container.current);return()=>ro.disconnect();},[!!tradeControl]);
   const buckets: Bucket[] = v2?.buckets || [];
   const canonical: Bucket | null = snapshot?.distribution?.params ? {
     bucket: snapshot.bucket,
@@ -82,7 +87,8 @@ export default function DistributionCurve({ v2, snapshot, density, overlays = []
   const dist: Dist | null = density ? { components: density.components, median: density.median, sigma_mix: 0, sigma_ref_sqrt_tau: 0 } : out?.distribution || null;
   const svgRef = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<{ price: number; dens: number; surv: number } | null>(null);
-  const [scenario, setScenario] = useState<Scenario>('above');
+  const [localScenario, setScenario] = useState<Scenario>('above');
+  const scenario = tradeControl?.kind ?? localScenario;
   const [targetInput, setTargetInput] = useState<string | null>(null);
   const [lowerInput, setLowerInput] = useState<string | null>(null);
   const [upperInput, setUpperInput] = useState<string | null>(null);
@@ -99,9 +105,9 @@ export default function DistributionCurve({ v2, snapshot, density, overlays = []
     const wideHi = Math.exp(Math.max(...components.map((c) => c.mu + 6 * c.sigma)));
     const q = (p: number) => quantile(p, dist, wideLo, wideHi);
     const p01 = q(0.01), p99 = q(0.99), p025 = q(0.025), p975 = q(0.975), p05 = q(0.05), p95 = q(0.95), p25 = q(0.25), p75 = q(0.75);
-    const target = priceValue(targetInput ?? priceInput(spot));
-    const lower = priceValue(lowerInput ?? priceInput(p25));
-    const upper = priceValue(upperInput ?? priceInput(p75));
+    const target = tradeControl ? priceValue(String(tradeControl.low)) : priceValue(targetInput ?? priceInput(spot));
+    const lower = tradeControl ? priceValue(String(tradeControl.low)) : priceValue(lowerInput ?? priceInput(p25));
+    const upper = tradeControl ? priceValue(String(tradeControl.high)) : priceValue(upperInput ?? priceInput(p75));
     const percentile = Number(percentileInput);
     const invalid = rangeMode ? lower == null || upper == null || lower >= upper
       : scenario === 'percentile' ? !percentileInput.trim() || !(percentile >= 0.1 && percentile <= 99.9) : target == null;
@@ -130,6 +136,7 @@ export default function DistributionCurve({ v2, snapshot, density, overlays = []
     let lo = p01, hi = p99;
     for (const p of [spot, dist.median, supPrice, resPrice]) lo = Math.min(lo, p), hi = Math.max(hi, p);
     const centralLo = lo, centralHi = hi;
+    for (const overlay of overlays) if (overlay.domain) { lo = Math.min(lo, overlay.domain.min); hi = Math.max(hi, overlay.domain.max); }
     for (const probe of probes) { lo = Math.min(lo, probe.price); hi = Math.max(hi, probe.price); }
     const pad = (hi - lo) * 0.05; lo -= pad; hi += pad;
     lo = Math.max(0, lo);
@@ -180,11 +187,12 @@ export default function DistributionCurve({ v2, snapshot, density, overlays = []
     return { lo, hi, sx, sy, base, line, markers, ticks, yMax, p05, p95, p25, p75, downsideX, downsideMovePct, downsideP, pAbove, secondary,
       target, lower, upper, threshold, probability, invalid, probes, scenarioArea,
       area90: areaIn(p05, p95), area50: areaIn(p25, p75), areaDownside: density ? areaIn(lo, p05) : downsideX == null ? '' : areaIn(lo, downsideX), areaUpside: areaIn(p75, hi) };
-  }, [dist, spot, lvl, density, overlays, scenario, rangeMode, targetInput, lowerInput, upperInput, percentileInput]);
+  }, [dist, spot, lvl, density, overlays, scenario, rangeMode, targetInput, lowerInput, upperInput, percentileInput, tradeControl?.low, tradeControl?.high, W]);
 
   const setChartPrice = (price: number, handle: 'target' | 'lower' | 'upper') => {
     if (!g) return;
     const value = Math.max(0.01, price);
+    if (tradeControl) { tradeControl.onPrice(handle, value); return; }
     if (handle === 'lower') setLowerInput(priceInput(Math.min(value, (g.upper ?? value + 1) - 0.01)));
     else if (handle === 'upper') setUpperInput(priceInput(Math.max(value, (g.lower ?? 0) + 0.01)));
     else { setTargetInput(priceInput(value)); if (scenario === 'percentile') setScenario('above'); }
@@ -212,19 +220,23 @@ export default function DistributionCurve({ v2, snapshot, density, overlays = []
   const resetScenario = () => { setTargetInput(null); setLowerInput(null); setUpperInput(null); setPercentileInput('50'); setScenario('above'); };
 
   const dim = !density && (out?.conviction ?? 1) < 0.4;
+  useEffect(() => {
+    onQuestionChange?.({ kind: scenario, threshold: g?.threshold ?? null, lower: g?.lower ?? null, upper: g?.upper ?? null, valid: !!g && !g.invalid });
+  }, [onQuestionChange, scenario, g?.threshold, g?.lower, g?.upper, g?.invalid]);
+
   const medPct = dist && spot ? (dist.median / spot - 1) * 100 : null;
 
   const Cell = ({ k, v, c = 'var(--text)', help }: { k: string; v: string; c?: string; help?: string }) => (
     <div className="distribution-kpi">
-      <div style={{ fontSize: 9.5, letterSpacing: 0.7, textTransform: 'uppercase', color: 'var(--muted)' }}>{k}{help ? <MetricHelpButton metric={help} /> : null}</div>
+      <div style={{ fontSize: 9.5, letterSpacing: 0.7, textTransform: 'uppercase', color: 'var(--muted)' }}>{k}{help && !tradeControl ? <MetricHelpButton metric={help} /> : null}</div>
       <div className="mono" style={{ fontSize: 14, fontWeight: 700, color: c, fontVariantNumeric: 'tabular-nums', marginTop: 1 }}>{v}</div>
     </div>
   );
 
   return (
-    <div style={{ opacity: dim ? 0.55 : 1, transition: 'opacity .2s' }}>
+    <div ref={container} style={{ opacity: dim ? 0.55 : 1, transition: 'opacity .2s' }}>
       <div className="distribution-context">
-        <span>{density ? `${density.strikeCount} strikes · options-implied` : `${out?.n_markets ?? 0} markets`}</span>
+        <span>{density ? densityLabel || `${density.strikeCount} strikes · options-implied` : `${out?.n_markets ?? 0} markets`}</span>
         {dim ? <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--gold)', border: '1px solid var(--gold)', borderRadius: 20, padding: '2px 9px' }}>LOW CONFIDENCE</span> : null}
       </div>
 
@@ -232,8 +244,8 @@ export default function DistributionCurve({ v2, snapshot, density, overlays = []
         <div className="empty" style={{ height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Not enough market data to show this distribution yet</div>
       ) : (
         <>
-          <div className={styles.workspace}>
-          <fieldset className={styles.explorer}>
+          <div className={styles.workspace} style={tradeControl ? {display: 'block'} : undefined}>
+          {!tradeControl && <fieldset className={styles.explorer}>
             <legend>Explore this distribution</legend>
             <div className={styles.controls}>
               <label>Question<select value={scenario} onChange={(e) => setScenario(e.target.value as Scenario)}>
@@ -265,14 +277,14 @@ export default function DistributionCurve({ v2, snapshot, density, overlays = []
             </div>
             {expiryChoices.length > 0 && onExpiryChange ? <div className={styles.expiry}><label>Listed expiry<select value={expiryChoices[expiryIndex]?.id} onChange={(e) => onExpiryChange(e.target.value)}>{expiryChoices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}</select></label><input aria-label="Listed expiry slider" type="range" min="0" max={expiryChoices.length - 1} step="1" value={expiryIndex} disabled={expiryChoices.length < 2} onChange={(e) => onExpiryChange(expiryChoices[Number(e.target.value)]!.id)} /></div> : null}
             <p className={styles.hint}>{expiresAt ? `Expiry: ${new Date(expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. ` : ''}Click the chart to set a target; drag to adjust a line. {onExpiryChange ? 'The time slider selects listed expiries only; targets stay fixed when expiry changes. ' : ''}These are finish-at-expiry probabilities, not touch probabilities.</p>
-          </fieldset>
+          </fieldset>}
           <div className={styles.plot}>
           {/* Drift is labelled in σ; downside probability uses a horizon-scaled reference-volatility threshold. */}
           <div className="distribution-kpis">
             <Cell k="Spot" v={usd(spot)} />
             <Cell k="Median" help="median" v={`${usd(dist.median)} ${medPct! >= 0 ? '+' : ''}${num(medPct, 2)}%`} c="var(--teal)" />
             <Cell k="P(> spot)" help="finishAboveSpot" v={`${num(g.pAbove * 100, 1)}%`} c={g.pAbove >= 0.5 ? 'var(--green)' : 'var(--red)'} />
-            {density ? <><Cell k="50% range" v={`${kUsd(g.p25)}–${kUsd(g.p75)}`} /><Cell k="90% range" v={`${kUsd(g.p05)}–${kUsd(g.p95)}`} /></> : <><Cell k="Drift" help="drift" v={`${(out?.drift ?? 0) >= 0 ? '+' : ''}${num(out?.drift, 2)}σ`} c={(out?.drift ?? 0) > 0 ? 'var(--green)' : (out?.drift ?? 0) < 0 ? 'var(--red)' : 'var(--muted)'} />
+            {tradeControl ? null : density ? <><Cell k="50% range" v={`${kUsd(g.p25)}–${kUsd(g.p75)}`} /><Cell k="90% range" v={`${kUsd(g.p05)}–${kUsd(g.p95)}`} /></> : <><Cell k="Drift" help="drift" v={`${(out?.drift ?? 0) >= 0 ? '+' : ''}${num(out?.drift, 2)}σ`} c={(out?.drift ?? 0) > 0 ? 'var(--green)' : (out?.drift ?? 0) < 0 ? 'var(--red)' : 'var(--muted)'} />
             <Cell
               k={g.downsideMovePct == null ? 'Realized-vol downside P' : `Realized-vol downside P (<-${num(g.downsideMovePct, 1)}%)`}
               help="downsideProbability"
@@ -281,7 +293,7 @@ export default function DistributionCurve({ v2, snapshot, density, overlays = []
             /></>}
           </div>
 
-          <svg ref={svgRef} viewBox={`0 0 ${W} ${HGT}`} width="100%" style={{ display: 'block', height: 320, border: '1px solid var(--line)', borderRadius: '0 0 6px 6px' }}
+          <svg ref={svgRef} viewBox={`0 0 ${W} ${HGT}`} width="100%" style={{ display: 'block', height: 320, touchAction: tradeControl ? 'none' : undefined, border: '1px solid var(--line)', borderRadius: '0 0 6px 6px' }}
             preserveAspectRatio="none" role="img" aria-label="Interactive terminal-price probability density with scenario boundaries" onPointerMove={onMove} onPointerDown={startDrag} onPointerUp={() => { dragging.current = null; }} onPointerCancel={() => { dragging.current = null; }} onLostPointerCapture={() => { dragging.current = null; }} onPointerLeave={() => setHover(null)}>
             {/* hairline horizontal grid (item 9); no y labels (item 10); no vertical grid */}
             {[0.33, 0.66, 1].map((f) => (<line key={f} x1={PADL} y1={g.sy(g.yMax * f)} x2={W - PADR} y2={g.sy(g.yMax * f)} stroke="var(--line)" strokeWidth="1" />))}

@@ -1,4 +1,5 @@
 import type { ImpliedDistributionSnapshot } from '@prisma/client';
+import { terminalEligibility } from '../../analytics/sentimentCore/terminalEligibility.js';
 import { prisma } from '../../lib/prisma.js';
 import { NotFoundError } from '../../lib/errors.js';
 import { cached } from '../../lib/cache.js';
@@ -11,6 +12,7 @@ import { DASHBOARD_CONTRACT_VERSION, DASHBOARD_METRICS } from './metricRegistry.
 import { selectExactSeries, selectPrimarySeries, type ExactSeriesSelector } from './exactSeries.js';
 import { aggregateSettlementHolderSnapshots } from '../holders/holders.service.js';
 import { computeExactShiftWindow, EXACT_SHIFT_WINDOWS_HOURS } from './exactSeriesMetrics.js';
+import { MAX_LIVE_MEASUREMENT_AGE_MS, hasFreshDistributionSpot } from './freshness.js';
 
 const TTL_SECONDS = 5;
 
@@ -89,16 +91,19 @@ export function distributionDto(row: ImpliedDistributionSnapshot) {
 
 const dto = distributionDto;
 
-async function latestRows(asset: string): Promise<ImpliedDistributionSnapshot[]> {
+async function latestRows(asset: string, includeNonterminal = false): Promise<ImpliedDistributionSnapshot[]> {
   // Never let a legacy mixed-expiry surface become canonical merely because it
   // was written later (or is the only historical fit for a thin asset).
-  const scope = { asset, modelVersion: IMPLIED_MODEL_VERSION, expiresAt: { not: null } };
+  const nowMs = Date.now();
+  const scope = { asset, modelVersion: IMPLIED_MODEL_VERSION, expiresAt: { gt: new Date(nowMs) },
+    observedAt: { gte: new Date(nowMs - MAX_LIVE_MEASUREMENT_AGE_MS), lte: new Date(nowMs) } };
   const latest = await prisma.impliedDistributionSnapshot.findFirst({ where: scope, orderBy: { observedAt: 'desc' }, select: { observedAt: true } });
   if (!latest) return [];
-  return prisma.impliedDistributionSnapshot.findMany({
+  const rows = await prisma.impliedDistributionSnapshot.findMany({
     where: { ...scope, observedAt: latest.observedAt },
     orderBy: [{ expiresAt: 'asc' }, { bucket: 'asc' }],
   });
+  return rows.filter((row) => hasFreshDistributionSpot(row, nowMs) && (includeNonterminal || terminalEligibility(row.fitDiagnostics).usable));
 }
 
 const primaryRows = selectPrimarySeries;
@@ -245,7 +250,7 @@ async function exactDistributionShiftDto(row: ImpliedDistributionSnapshot) {
     },
     orderBy: { observedAt: 'desc' },
   })));
-  const results = EXACT_SHIFT_WINDOWS_HOURS.map((hours, index) => computeExactShiftWindow(row, baselines[index] ?? null, hours));
+  const results = EXACT_SHIFT_WINDOWS_HOURS.map((hours, index) => computeExactShiftWindow(row, baselines[index] && terminalEligibility(baselines[index]!.fitDiagnostics).usable ? baselines[index]! : null, hours));
   const windows = Object.fromEntries(results.map((result) => [result.window, result]));
   return {
     asset: row.asset,
@@ -410,7 +415,7 @@ export function getTermStructure(asset: string) {
  * or legacy all-expiry surface.
  */
 export async function getDashboardBundle(asset: string, selector: ExactSeriesSelector = {}, historyLimit = 120) {
-  const allRows = await latestRows(asset);
+  const allRows = await latestRows(asset, true);
   const row = selectRow(asset, allRows, selector);
   const explicit = Boolean(selector.seriesId || selector.expiresAt || selector.bucket);
   const seriesOptions = allRows.map((item) => {
@@ -432,7 +437,7 @@ export async function getDashboardBundle(asset: string, selector: ExactSeriesSel
       metric_registry: DASHBOARD_METRICS,
       scope: { kind: 'exact_settlement', asset, series_id: null, expires_at: null },
       as_of: null,
-      availability: { status: 'unavailable', reason_code: 'no_canonical_fit', message: 'No quality-gated exact-settlement distribution is currently available.' },
+      availability: { status: 'unavailable', reason_code: 'no_canonical_fit', message: 'No fresh, unexpired distribution with a recent spot reference is available. Check ingestion and the analytics worker.' },
       series_options: seriesOptions,
       distribution: null, market_state: null, tail_surface: null, sentiment_core: null,
       distribution_shift: null, featured_metrics: null,
@@ -458,6 +463,7 @@ export async function getDashboardBundle(asset: string, selector: ExactSeriesSel
   ]);
   const coreMatches = core?.headline?.series_id === seriesId && core.ts === row.observedAt.toISOString();
   const distribution = dto(row);
+  const eligibility = terminalEligibility(row.fitDiagnostics);
   const fitInputProvenance = distribution.provenance.fit_inputs;
   const fitConstraints = Array.isArray(fitInputProvenance?.constraints) ? fitInputProvenance.constraints : [];
   const fitConstraintByMarket = new Map(fitConstraints.map((constraint: any) => [constraint.market_id, constraint]));
@@ -474,10 +480,12 @@ export async function getDashboardBundle(asset: string, selector: ExactSeriesSel
     scope: { kind: 'exact_settlement', asset, series_id: seriesId, expires_at: row.expiresAt!.toISOString(), model_version: row.modelVersion },
     as_of: row.observedAt.toISOString(),
     availability: {
-      status: 'available',
+      status: eligibility.usable ? 'available' : 'unavailable',
+      reason_code: eligibility.reason,
+      message: eligibility.usable ? 'Selected exact-settlement bundle' : 'Terminal probabilities are withheld: the fit contains touch/dip or unverified inputs, or fails quality checks. Raw market observations remain available.',
       components: {
-        fitted_distribution: { status: 'available', observed_at: row.observedAt.toISOString() },
-        fitted_levels: coreMatches ? { status: 'available', observed_at: core!.ts } : { status: 'unavailable', reason_code: 'snapshot_identity_mismatch' },
+        fitted_distribution: { status: eligibility.usable ? 'available' : 'unavailable', reason_code: eligibility.reason, observed_at: row.observedAt.toISOString() },
+        fitted_levels: eligibility.usable && coreMatches ? { status: 'available', observed_at: core!.ts } : { status: 'unavailable', reason_code: 'snapshot_identity_mismatch' },
         raw_markets: { status: markets.length ? 'available' : 'unavailable', reason_code: markets.length ? null : 'no_open_markets_at_settlement' },
         holder_snapshot: holderSnapshot ? {
           status: holderSnapshot.freshness.status === 'fresh' ? 'available' : holderSnapshot.freshness.status,
@@ -488,17 +496,17 @@ export async function getDashboardBundle(asset: string, selector: ExactSeriesSel
       },
     },
     series_options: seriesOptions,
-    distribution,
-    market_state: marketStateDto(distribution),
-    tail_surface: tailSurface,
-    sentiment_core: selectedCore,
-    distribution_shift: distributionShift,
-    featured_metrics: featuredMetrics,
+    distribution: eligibility.usable ? distribution : null,
+    market_state: eligibility.usable ? marketStateDto(distribution) : null,
+    tail_surface: eligibility.usable ? tailSurface : null,
+    sentiment_core: eligibility.usable ? selectedCore : null,
+    distribution_shift: eligibility.usable ? distributionShift : null,
+    featured_metrics: eligibility.usable ? featuredMetrics : null,
     distribution_history: {
       asset, bucket: row.bucket, series_id: seriesId, expires_at: row.expiresAt!.toISOString(), model_version: row.modelVersion,
-      points: historyRows.reverse().map(dto),
+      points: historyRows.filter((r) => terminalEligibility(r.fitDiagnostics).usable).reverse().map(dto),
     },
-    term_structure: termStructureDto(asset, allRows),
+    term_structure: termStructureDto(asset, allRows.filter((r) => terminalEligibility(r.fitDiagnostics).usable)),
     raw_markets: markets.map((market) => ({
       ...toMarketDto(market),
       selected_fit_input: fitConstraintByMarket.get(market.id) ?? null,
@@ -555,7 +563,7 @@ export async function getDistributionHistory(asset: string, selector: ExactSerie
     orderBy: { observedAt: 'desc' },
     take: limit,
   });
-  return { asset, bucket, series_id: latest.expiresAt ? `${asset}:${latest.expiresAt.getTime()}` : null, expires_at: latest.expiresAt?.toISOString() ?? null, model_version: latest.modelVersion, points: rows.reverse().map(dto) };
+  return { asset, bucket, series_id: latest.expiresAt ? `${asset}:${latest.expiresAt.getTime()}` : null, expires_at: latest.expiresAt?.toISOString() ?? null, model_version: latest.modelVersion, points: rows.filter((r) => terminalEligibility(r.fitDiagnostics).usable).reverse().map(dto) };
 }
 
 /**
@@ -582,7 +590,7 @@ export async function getDistributionHistories(asset: string, limit: number) {
       bucket: selected.bucket,
       expires_at: selected.expiresAt?.toISOString() ?? null,
       model_version: selected.modelVersion,
-      points: rows.reverse().map(dto),
+      points: rows.filter((r) => terminalEligibility(r.fitDiagnostics).usable).reverse().map(dto),
     };
   }));
 

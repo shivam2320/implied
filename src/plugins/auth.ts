@@ -52,7 +52,7 @@ async function resolveKey(raw: string): Promise<AuthContext | null> {
   }
   // 2. DB-backed keys
   const row = await prisma.apiKey.findUnique({ where: { keyHash: sha256(raw) } });
-  if (row && row.active && !row.revokedAt) {
+  if (row && row.active && !row.revokedAt && (!row.expiresAt || row.expiresAt > new Date())) {
     // best-effort last-used stamp; never blocks the request
     prisma.apiKey
       .update({ where: { id: row.id }, data: { lastUsedAt: new Date() } })
