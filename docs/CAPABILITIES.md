@@ -32,7 +32,8 @@ Existing trading prototype work is preserved; moving it is a deferred decision.
 | --- | --- | --- |
 | Polymarket collection and analytics | `src/ingestion/`, `src/analytics/`, `src/modules/insights/` | Terminal calculations require eligible contracts; path-dependent fits are withheld |
 | Options fitting | `src/options/distribution.ts` | Positive lognormal basis; unit mass and forward constraint; quote/fit gates; risk-neutral measure |
-| Options snapshots | `src/options/options.service.ts`, `prisma/schema.prisma` | Successful fits persisted; latest API and history have different validation paths |
+| Options snapshots | `src/options/options.service.ts`, `validation.ts`, `prisma/schema.prisma` | Successful fits persisted; latest API and history share snapshot validation/quality rules |
+| Collection diagnostics | `src/options/collection.ts`, `OptionsCollectionAttempt` | Durable source/expiry outcomes, rejection counts and atomic snapshot/acceptance writes |
 | Historical BTC intelligence | `src/intelligence/service.ts`, `distributions.ts`, `validation.ts` | Explicit source/model/expiry and observation/recording cutoffs; BTC-only |
 | Snapshot integrity | `prisma/migrations/20261209010000_intelligence_integrity/migration.sql` | Recorded-row updates blocked; legacy unknown recording times excluded from point-in-time reads |
 | Distribution/repricing research | `dashboard/components/IntelligenceWorkspace.tsx`, `DistributionCurve.tsx`, `ProbabilityChanges.tsx` | Historical comparison requires compatible identity and quality |
@@ -67,6 +68,7 @@ reference. The principal product families are:
 | --- | --- |
 | Prediction-market research | `/markets`, `/assets`, `/assets/:asset/dashboard`, `/assets/:asset/distribution`, `/assets/:asset/market-state`, `/assets/:asset/term-structure`; related insights, holder, narrative and volatility routes |
 | Latest options | `/assets/:asset/options-distributions` |
+| Collection audit | `/assets/:asset/options-collection`; source/exact-expiry/scope filters and bounded recent results |
 | BTC historical intelligence | `/intelligence/BTC/series`, `/status`, `/distributions`, `/distributions/:id`, `/distributions/:id/probability`, `/comparison` (all relative to `/intelligence/BTC`) |
 | Research brief | `/intelligence/BTC/brief` |
 | Saved questions | `GET/POST /pilot/monitors`, `DELETE /pilot/monitors/:id`, `POST /pilot/monitors/:id/reset` |
@@ -83,9 +85,11 @@ prototype. Labs are hidden from navigation, not necessarily inaccessible.
 1. Options collection now has an independent queue/schedule with global concurrency
    one; it no longer follows `runAllAnalytics()`. The worker process/event loop is
    still shared. Hosted collection/recovery acceptance remains phase 2 work.
-2. Latest options responses cast stored payloads, while historical intelligence
-   validates them. Quality and freshness semantics need a shared implementation.
-3. Rejected fits return `null`; durable per-expiry failure reasons are missing.
+2. Latest and historical options reads now share validation/quality rules; latest
+   surfaces withhold invalid/unusable fits and explicitly report rejection reasons.
+3. The worker persists source and per-returned-expiry outcomes, including fitter
+   rejection counts; adapters may omit expiries before returning chains, so
+   adapter-level per-expiry failure diagnostics remain incomplete.
 4. Options payloads lack a separate reference-price observation timestamp and
    explicit partner density units. Unknown historical metadata must remain unknown.
 5. A candle chart plus a separate curve is not a price-axis-aligned overlay.
@@ -94,8 +98,8 @@ prototype. Labs are hidden from navigation, not necessarily inaccessible.
 
 ## Local release verification
 
-`pnpm test:integration` runs intelligence, pilot, brief, options worker and assembled
-API suites sequentially. The intelligence/pilot/brief/options-worker suites require
+`pnpm test:integration` runs intelligence, pilot, brief, options worker, options
+collection and assembled API suites sequentially. The database-writing suites require
 `IMPLIED_INTEGRATION_TEST=1`, an explicit localhost database ending in `_test`, and
 an explicit localhost test Redis. Use `NODE_ENV=test`, `AUTH_DISABLED=false`,
 `API_KEYS=dev-local-key:institutional` and `RELEASE_API_KEY=dev-local-key` for the
@@ -167,3 +171,37 @@ workers do not participate in the new options queue's global concurrency limit.
 All three consumers still share a process/event loop. Per-venue errors remain
 isolated and retried on subsequent cycles; persisted failure reasons and unified
 quality handling are the next phase 2 work items.
+
+## Phase 2B — Collection evidence and shared quality validation
+
+Completed locally on 19 December 2026:
+
+- `OptionsCollectionAttempt` records source and returned-expiry outcomes, timestamps,
+  fit/quote rejection reasons and diagnostics without overwriting successful snapshots.
+- Snapshot and acceptance writes share a transaction; persistence failures roll back,
+  record failure evidence when possible, process remaining venues and fail the job for retry.
+- `/v1/assets/:asset/options-collection` exposes a bounded authenticated audit with
+  exact-expiry/source/scope filters and retryable storage errors.
+- Latest surfaces and historical intelligence share `src/options/validation.ts`;
+  latest invalid/unusable fits are withheld per series without fallback to older fits.
+- Latest surfaces include snapshot IDs, recording times and quality flags; PDF/CDF
+  plotting points and quantiles come from validated stored parameters.
+- Fitter admission now excludes quotes newer than the chain observation, matching
+  historical validation instead of allowing the former five-second future tolerance.
+
+Verification: 346 unit tests and 33 integration tests passed, including 7 new
+collection integration tests for persistence, per-expiry recovery, atomic rollback,
+venue storage isolation, matching latest/history rejection, access controls and
+audit-storage failure. Typecheck, lint, backend/dashboard builds, Prisma validation
+and whitespace checks passed. All 20 migrations applied to isolated PostgreSQL 16;
+schema comparison reported no drift. Redis 8 supported the integration suites.
+
+Before deploying API/worker, generate Prisma and apply
+`20261219000000_options_collection_attempts` through `pnpm prisma:deploy` on the
+intended database; `/ready` now checks `options_collection_schema`. The migration
+is additive; rollback may leave the audit table intact. No existing service data,
+hosted deployment or live collection was changed by this verification.
+
+Reference-price provenance, adapter-level omitted-expiry diagnostics, storage
+retention planning, monitoring/restore exercises and hosted acceptance remain
+phase 2 work.

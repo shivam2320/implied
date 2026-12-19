@@ -29,6 +29,12 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       checks.distribution_schema = false;
     }
     try {
+      await prisma.$queryRaw`SELECT "cycleId", "status" FROM "OptionsCollectionAttempt" LIMIT 0`;
+      checks.options_collection_schema = true;
+    } catch {
+      checks.options_collection_schema = false;
+    }
+    try {
       await prisma.$queryRaw`SELECT "id" FROM "PilotMonitor" LIMIT 0`;
       await prisma.$queryRaw`SELECT "expiresAt" FROM "ApiKey" LIMIT 0`;
       checks.pilot_schema = true;

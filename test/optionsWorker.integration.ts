@@ -30,6 +30,8 @@ const { prisma } = await import('../src/lib/prisma.js');
 const events = new QueueEvents(QUEUE_NAMES.options, { connection: bullConnection });
 const analyticsEvents = new QueueEvents(QUEUE_NAMES.analytics, { connection: bullConnection });
 const workers: Worker[] = [];
+const recordAttempt = prisma.optionsCollectionAttempt.createMany;
+const transaction = prisma.$transaction;
 
 before(async () => {
   await Promise.all([events.waitUntilReady(), analyticsEvents.waitUntilReady()]);
@@ -37,6 +39,8 @@ before(async () => {
   for (const venue of ['deribit', 'delta', 'derive', 'paradex'] as const) {
     mock.method(OptionsExchangeClient.prototype, venue, async () => []);
   }
+  prisma.$transaction = (async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma)) as typeof transaction;
+  prisma.optionsCollectionAttempt.createMany = (async () => ({ count: 1 })) as typeof recordAttempt;
 });
 
 after(async () => {
@@ -44,6 +48,8 @@ after(async () => {
   await Promise.all([events.close(), analyticsEvents.close()]);
   for (const queue of [optionsQueue, analyticsQueue, ingestionQueue]) await queue.obliterate({ force: true });
   await closeQueues();
+  prisma.optionsCollectionAttempt.createMany = recordAttempt;
+  prisma.$transaction = transaction;
   await prisma.$disconnect();
   await (await import('../src/lib/redis.js')).closeRedis();
   mock.restoreAll();

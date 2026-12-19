@@ -476,6 +476,29 @@ model OptionsDistributionSnapshot {
   @@index([source, asset, expiresAt, modelVersion, observedAt, id], map: "options_intelligence_history")
 }
 
+// Append-only collection evidence; successful distributions remain in their own table.
+// Source rows describe the whole venue request; expiry rows describe individual fits.
+model OptionsCollectionAttempt {
+  id                  String   @id @default(cuid())
+  cycleId             String
+  source              String
+  asset               String
+  scope               String
+  modelVersion        String
+  expiresAt           DateTime?
+  settlementReference String?
+  observedAt          DateTime?
+  startedAt           DateTime
+  recordedAt          DateTime @default(dbgenerated("clock_timestamp()"))
+  status              String
+  reason              String?
+  diagnostics         Json
+
+  @@index([source, asset, recordedAt, id], map: "options_collection_source_history")
+  @@index([source, asset, expiresAt, recordedAt, id], map: "options_collection_expiry_history")
+  @@index([cycleId])
+}
+
 model DistributionSnapshot {
   id           String   @id @default(cuid())
   asset        String

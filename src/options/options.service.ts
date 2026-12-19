@@ -1,43 +1,81 @@
-import type { Prisma } from '@prisma/client';
+import type { Prisma, OptionsDistributionSnapshot } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { config } from '../config/index.js';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { OptionsExchangeClient } from './exchanges.js';
-import { fitOptionsDistribution, MAX_QUOTE_AGE_MS, OPTIONS_MODEL_VERSION } from './distribution.js';
+import { evaluateOptionsDistribution, optionsDistributionSummary, OPTIONS_MODEL_VERSION } from './distribution.js';
 import type { OptionsDistribution, OptionsSource } from './types.js';
+import { validateOptionsSnapshot } from './validation.js';
+import { persistCollection, type CollectionAttempt } from './collection.js';
+import { AppError } from '../lib/errors.js';
 
 const client = new OptionsExchangeClient(config.options);
 
 /** Each venue/asset fails independently, including persistence failures. */
 export async function runOptionsDistributionCycle(): Promise<void> {
   if (!config.options.enabled) return;
+  const cycleId = randomUUID(), startedAt = new Date();
+  let persistenceFailed = false;
   for (const asset of config.options.assets) {
     const results = await Promise.allSettled([client.deribit(asset), client.delta(asset), client.derive(asset), client.paradex(asset)]);
     for (const [index, result] of results.entries()) {
-      const source = ['deribit', `delta-${config.options.deltaVenue}`, 'derive', 'paradex'][index];
-      if (result.status === 'rejected') {
-        logger.warn({ err: result.reason, source, asset }, 'options feed unavailable');
-        continue;
+      const source = ['deribit', `delta-${config.options.deltaVenue}`, 'derive', 'paradex'][index]!;
+      const base = { cycleId, source, asset, startedAt, modelVersion: OPTIONS_MODEL_VERSION };
+      const attempts: CollectionAttempt[] = [], fits: OptionsDistribution[] = [];
+      const unsupported = asset !== 'BTC' && ['derive', 'paradex'].includes(source);
+      if (result.status === 'fulfilled') for (const chain of result.value) {
+        const attempt: CollectionAttempt = { ...base, scope: 'expiry',
+          expiresAt: validDate(chain.expiresAt), observedAt: validDate(chain.observedAt),
+          settlementReference: chain.settlementReference, status: 'rejected', diagnostics: {} };
+        try {
+          if (chain.source !== source || chain.asset !== asset) {
+            attempt.reason = 'chain_identity_mismatch';
+          } else {
+            const evaluated = evaluateOptionsDistribution(chain);
+            attempt.reason = evaluated.reason;
+            attempt.diagnostics = evaluated.diagnostics as unknown as Prisma.InputJsonValue;
+            if (evaluated.fit) {
+              // Use the same metadata/quality gate as customer-facing reads.
+              const { quality } = validateOptionsSnapshot(snapshotForFit(evaluated.fit), new Date());
+              if (!quality.usable) attempt.reason = 'unusable_fit';
+              else { fits.push(evaluated.fit); attempt.status = 'accepted'; }
+            }
+          }
+        } catch (err) {
+          logger.error({ err, source, asset, expiresAt: attempt.expiresAt }, 'options expiry failed');
+          attempt.status = 'error'; attempt.reason = 'fit_error';
+        }
+        attempts.push(attempt);
       }
+      if (result.status === 'rejected') logger.warn({ err: result.reason, source, asset }, 'options feed unavailable');
+      const status = unsupported || result.status === 'rejected' ? 'unavailable' : !attempts.length ? 'empty' :
+        fits.length === attempts.length ? 'accepted' : fits.length ? 'partial' : 'rejected';
+      attempts.push({ ...base, scope: 'source', status,
+        reason: unsupported ? 'unsupported_asset' : result.status === 'rejected' ? 'feed_unavailable' :
+          !attempts.length ? 'no_chains' : fits.length !== attempts.length ? 'one_or_more_fits_rejected' : null,
+        diagnostics: { chains: result.status === 'fulfilled' ? result.value.length : 0, fitted_chains: fits.length } });
       try {
-        const fits = result.value.map(fitOptionsDistribution).filter((fit): fit is OptionsDistribution => fit !== null);
-        if (fits.length) await prisma.optionsDistributionSnapshot.createMany({
-          data: fits.map((fit) => ({ source: fit.source, asset: fit.asset, expiresAt: new Date(fit.expires_at),
-            observedAt: new Date(fit.observed_at), settlementReference: fit.settlement_reference,
-            modelVersion: fit.model_version, payload: fit as unknown as Prisma.InputJsonValue })),
-          skipDuplicates: true,
-        });
-        logger.info({ source, asset, chains: result.value.length, fits: fits.length }, 'options distributions refreshed');
+        await persistCollection(fits, attempts);
+        logger.info({ source, asset, status, fits: fits.length, cycleId }, 'options collection recorded');
       } catch (err) {
-        logger.error({ err, source, asset }, 'options distributions failed');
+        persistenceFailed = true;
+        logger.error({ err, source, asset, cycleId }, 'options collection persistence failed');
       }
     }
   }
+  if (persistenceFailed) throw new Error('Options collection persistence failed; healthy venues were processed.');
 }
 
-export function optionsAvailability(fit: OptionsDistribution, nowMs: number): 'available' | 'stale' {
-  return nowMs - Date.parse(fit.quality.oldest_quote_at) <= MAX_QUOTE_AGE_MS &&
-    nowMs - Date.parse(fit.observed_at) <= MAX_QUOTE_AGE_MS ? 'available' : 'stale';
+function validDate(time: number): Date | null {
+  const date = new Date(time);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
+function snapshotForFit(fit: OptionsDistribution): OptionsDistributionSnapshot {
+  return { id: fit.series_id, asset: fit.asset, source: fit.source, modelVersion: fit.model_version,
+    expiresAt: new Date(fit.expires_at), observedAt: new Date(fit.observed_at), recordedAt: null,
+    settlementReference: fit.settlement_reference, payload: fit as unknown as Prisma.JsonValue };
 }
 
 export async function getOptionsDistributions(asset: string, source?: OptionsSource, expiresAt?: string) {
@@ -46,19 +84,40 @@ export async function getOptionsDistributions(asset: string, source?: OptionsSou
     where: { asset, ...(source ? { source } : {}), modelVersion: OPTIONS_MODEL_VERSION,
       expiresAt: expiresAt ? { equals: new Date(expiresAt), gt: now } : { gt: now },
       observedAt: { gte: new Date(now.getTime() - 86_400_000), lte: now } },
-    orderBy: { observedAt: 'desc' }, distinct: ['source', 'expiresAt', 'settlementReference'],
+    orderBy: [{ observedAt: 'desc' }, { id: 'desc' }], distinct: ['source', 'expiresAt', 'settlementReference'],
   });
-  const distributions = rows.map((row) => {
-    const fit = row.payload as unknown as OptionsDistribution;
-    return { ...fit, availability: optionsAvailability(fit, now.getTime()) };
+  const rejected: Array<{ id: string; source: string; expires_at: string; status: 'invalid' | 'unusable'; reasons: string[] }> = [];
+  const distributions = rows.flatMap((row) => {
+    try {
+      const { fit, quality } = validateOptionsSnapshot(row, now);
+      if (!quality.usable) {
+        rejected.push({ id: row.id, source: row.source, expires_at: row.expiresAt.toISOString(), status: 'unusable', reasons: quality.flags });
+        return [];
+      }
+      const distribution = optionsDistributionSummary(fit.distribution.components, fit.spot);
+      if (![distribution.median, distribution.p05, distribution.p25, distribution.p75, distribution.p95,
+        distribution.probability_above_spot, ...distribution.points.flatMap((point) => [point.price, point.density, point.cumulative])].every(Number.isFinite)) {
+        throw new AppError(422, 'INVALID_DISTRIBUTION', 'Distribution plotting values are invalid.');
+      }
+      return [{ ...fit, distribution, id: row.id, recorded_at: row.recordedAt?.toISOString() ?? null,
+        series_id: `${row.modelVersion}:${row.source}:${row.asset}:${row.expiresAt.getTime()}:${row.settlementReference}`,
+        quality_flags: quality.flags, availability: quality.flags.includes('stale') ? 'stale' as const : 'available' as const }];
+    } catch (error) {
+      if (!(error instanceof AppError) || error.statusCode !== 422) throw error;
+      rejected.push({ id: row.id, source: row.source, expires_at: row.expiresAt.toISOString(), status: 'invalid', reasons: ['invalid_snapshot'] });
+      return [];
+    }
   }).sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at) || a.source.localeCompare(b.source));
   return {
     asset, model_version: OPTIONS_MODEL_VERSION,
-    availability: distributions.some((d) => d.availability === 'available') ? 'available' : 'unavailable',
+    availability: config.options.enabled && distributions.some((d) => d.availability === 'available') ? 'available' : 'unavailable',
     sources: (source ? [source] : ['deribit', `delta-${config.options.deltaVenue}`, 'derive', 'paradex']).map((venue) => ({
       source: venue,
-      status: !config.options.enabled ? 'disabled' : distributions.some((d) => d.source === venue && d.availability === 'available') ? 'available' : 'unavailable',
+      status: !config.options.enabled ? 'disabled' :
+        distributions.some((d) => d.source === venue && d.availability === 'available') ? 'available' :
+          distributions.some((d) => d.source === venue) ? 'stale' :
+            rejected.find((d) => d.source === venue)?.status ?? 'unavailable',
     })),
-    distributions,
+    distributions, rejected_distributions: rejected,
   };
 }

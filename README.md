@@ -263,6 +263,7 @@ Base path `/v1`. All routes require `x-api-key` (or `Authorization: Bearer`).
 | GET    | `/assets/:asset/distribution` | Reconstructible fitted terminal-price distribution    |
 | GET    | `/assets/:asset/dashboard` | Atomic exact-settlement dashboard contract, including immutable fit-input provenance and timestamped current raw-chain quotes |
 | GET    | `/assets/:asset/options-distributions` | Latest options distributions by source and exact expiry |
+| GET    | `/assets/:asset/options-collection` | Persisted source/expiry collection outcomes and fit rejection reasons |
 | GET    | `/intelligence/BTC/series`, `/status` | Historical-series discovery and current source readiness |
 | GET    | `/intelligence/BTC/distributions`, `/intelligence/BTC/distributions/:id` | Point-in-time history and immutable snapshot retrieval |
 | GET    | `/intelligence/BTC/distributions/:id/probability`, `/intelligence/BTC/comparison` | Terminal probabilities and compatibility-gated cross-source comparison |
@@ -393,6 +394,9 @@ adding duplicate schedules. `OPTIONS_ENABLED=false` removes that schedule on
 restart, skips startup enqueue, and makes previously queued cycles no-ops.
 Unexpected cycle errors use three attempts with exponential backoff; isolated
 venue failures retain the last good data and are retried on the next cycle.
+Collection outcomes are persisted alongside successful fits. Persistence failures
+process the remaining venues before failing the job for retry; an accepted audit
+entry and its snapshot commit in the same transaction.
 All workers still share the worker process and event loop; this separates job
 dependencies, not process or CPU resources.
 
@@ -423,7 +427,7 @@ Ingestion writes a snapshot only when probability/volume move beyond a threshold
 
 ```bash
 pnpm test              # analytics, source contracts and dashboard unit tests
-pnpm test:integration  # intelligence, pilot, brief, options worker and API suites
+pnpm test:integration  # intelligence, pilot, brief, options worker/collection and API suites
 pnpm verify            # unit/integration tests, types, lint, builds, Prisma and diff checks
 ```
 

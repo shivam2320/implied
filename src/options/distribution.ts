@@ -55,11 +55,14 @@ function simplex(xs: number[]): number[] {
   return xs.map((x) => Math.max(0, x - threshold));
 }
 
-function validQuote(q: OptionQuote, chain: OptionChain): boolean {
-  return [q.strike, q.bid, q.ask, q.observedAt].every(Number.isFinite) &&
-    q.strike > 0 && q.bid > 0 && q.ask >= q.bid &&
-    q.observedAt <= chain.observedAt + 5_000 && chain.observedAt - q.observedAt <= MAX_QUOTE_AGE_MS &&
-    (q.ask - q.bid) / ((q.ask + q.bid) / 2) <= 0.6;
+function quoteRejection(q: OptionQuote, chain: OptionChain): string | null {
+  if (![q.strike, q.bid, q.ask, q.observedAt].every(Number.isFinite) || q.strike <= 0) return 'invalid_quote';
+  if (q.bid <= 0 || q.ask <= 0) return 'one_sided_quote';
+  if (q.ask < q.bid) return 'crossed_quote';
+  if (q.observedAt > chain.observedAt) return 'future_quote';
+  if (chain.observedAt - q.observedAt > MAX_QUOTE_AGE_MS) return 'stale_quote';
+  if ((q.ask - q.bid) / ((q.ask + q.bid) / 2) > 0.6) return 'wide_spread';
+  return null;
 }
 
 function parityForward(quotes: OptionQuote[], spot: number, discount: number): number | null {
@@ -81,16 +84,50 @@ function parityForward(quotes: OptionQuote[], spot: number, discount: number): n
  * A final exponential tilt enforces E_Q[S_T]=F; quality gates use final prices.
  */
 export function fitOptionsDistribution(chain: OptionChain): OptionsDistribution | null {
+  return evaluateOptionsDistribution(chain).fit;
+}
+
+export interface OptionsFitDiagnostics {
+  input_quotes: number;
+  usable_quotes: number;
+  otm_quotes: number;
+  distinct_strikes: number;
+  quote_rejections: Record<string, number>;
+  oldest_quote_at: string | null;
+  rmse_usd?: number;
+  spread_normalized_rmse?: number;
+}
+export interface OptionsFitResult {
+  fit: OptionsDistribution | null;
+  reason: 'invalid_chain' | 'no_usable_quotes' | 'invalid_forward' | 'insufficient_strike_coverage' | 'poor_fit' | null;
+  diagnostics: OptionsFitDiagnostics;
+}
+
+/** Same fitter, with explicit rejection evidence instead of an unexplained null. */
+export function evaluateOptionsDistribution(chain: OptionChain): OptionsFitResult {
+  const diagnostics: OptionsFitDiagnostics = { input_quotes: chain.quotes.length, usable_quotes: 0,
+    otm_quotes: 0, distinct_strikes: 0, quote_rejections: {}, oldest_quote_at: null };
+  const reject = (reason: OptionsFitResult['reason']): OptionsFitResult => ({ fit: null, reason, diagnostics });
   const { spot, discountFactor: discount } = chain;
   const tau = (chain.expiresAt - chain.observedAt) / YEAR_MS;
-  if (!(spot > 0 && Number.isFinite(spot) && discount > 0 && discount <= 1.5 && tau > 0 && tau <= 3)) return null;
-  const clean = chain.quotes.filter((q) => validQuote(q, chain));
+  if (!(spot > 0 && Number.isFinite(spot) && discount > 0 && discount <= 1.5 && tau > 0 && tau <= 3) ||
+      !Number.isFinite(new Date(chain.observedAt).getTime()) || !Number.isFinite(new Date(chain.expiresAt).getTime())) return reject('invalid_chain');
+  const clean = chain.quotes.filter((q) => {
+    const reason = quoteRejection(q, chain);
+    if (reason) diagnostics.quote_rejections[reason] = (diagnostics.quote_rejections[reason] ?? 0) + 1;
+    return reason === null;
+  });
+  diagnostics.usable_quotes = clean.length;
+  if (!clean.length) return reject('no_usable_quotes');
+  diagnostics.oldest_quote_at = new Date(Math.min(...clean.map((q) => q.observedAt))).toISOString();
   const forward = chain.forward ?? parityForward(clean, spot, discount);
-  if (!forward || !Number.isFinite(forward) || Math.abs(Math.log(forward / spot)) > 0.5) return null;
+  if (!forward || !Number.isFinite(forward) || Math.abs(Math.log(forward / spot)) > 0.5) return reject('invalid_forward');
   // Fit OTM options: deep intrinsic value otherwise overwhelms the tail signal.
   const quotes = clean.filter((q) => q.type === 'call' ? q.strike >= forward : q.strike <= forward);
   const strikes = [...new Set(quotes.map((q) => q.strike))].sort((a, b) => a - b);
-  if (strikes.length < 7 || quotes.filter((q) => q.strike < forward).length < 2 || quotes.filter((q) => q.strike > forward).length < 2) return null;
+  diagnostics.otm_quotes = quotes.length;
+  diagnostics.distinct_strikes = strikes.length;
+  if (strikes.length < 7 || quotes.filter((q) => q.strike < forward).length < 2 || quotes.filter((q) => q.strike > forward).length < 2) return reject('insufficient_strike_coverage');
   const minK = strikes[0]!, maxK = strikes[strikes.length - 1]!;
   const span = Math.max(0.12, Math.log(maxK / minK));
   const low = Math.min(Math.log(minK / forward), -0.05) - span * 0.5;
@@ -139,23 +176,16 @@ export function fitOptionsDistribution(chain: OptionChain): OptionsDistribution 
   const errors = rows.map((row, i) => discount * forward * (sum(row.map((v, j) => v * w[j]!)) - target[i]!));
   const rmse = Math.sqrt(sum(errors.map((e) => e * e)) / errors.length);
   const spreadRmse = Math.sqrt(sum(errors.map((e, i) => (e / Math.max((quotes[i]!.ask - quotes[i]!.bid) / 2, forward * 0.0005)) ** 2)) / errors.length);
-  if (!Number.isFinite(rmse) || rmse / forward > 0.005 || spreadRmse > 3) return null;
-  const p05 = quantile(0.05, components), p95 = quantile(0.95, components);
-  const plotLow = quantile(0.001, components), plotHigh = quantile(0.999, components);
-  return {
+  if (Number.isFinite(rmse)) diagnostics.rmse_usd = rmse;
+  if (Number.isFinite(spreadRmse)) diagnostics.spread_normalized_rmse = spreadRmse;
+  if (!Number.isFinite(rmse) || !Number.isFinite(spreadRmse) || rmse / forward > 0.005 || spreadRmse > 3) return reject('poor_fit');
+  const fit: OptionsDistribution = {
     source: chain.source, asset: chain.asset,
     series_id: `${OPTIONS_MODEL_VERSION}:${chain.source}:${chain.asset}:${chain.expiresAt}:${chain.settlementReference}`,
     observed_at: new Date(chain.observedAt).toISOString(), expires_at: new Date(chain.expiresAt).toISOString(),
     settlement_reference: chain.settlementReference, measure: 'risk_neutral', method: 'breeden_litzenberger',
     model_version: OPTIONS_MODEL_VERSION, spot, forward, discount_factor: discount,
-    distribution: {
-      family: 'positive_lognormal_basis', components, median: quantile(0.5, components), p05, p95,
-      p25: quantile(0.25, components), p75: quantile(0.75, components), probability_above_spot: 1 - optionsCdf(spot, components),
-      points: Array.from({ length: 241 }, (_, i) => {
-        const price = plotLow + (plotHigh - plotLow) * i / 240;
-        return { price, density: optionsPdf(price, components), cumulative: optionsCdf(price, components) };
-      }),
-    },
+    distribution: optionsDistributionSummary(components, spot),
     quality: {
       quote_count: quotes.length, strike_count: strikes.length, rejected_quotes: chain.quotes.length - clean.length,
       oldest_quote_at: new Date(Math.min(...quotes.map((q) => q.observedAt))).toISOString(),
@@ -172,5 +202,21 @@ export function fitOptionsDistribution(chain: OptionChain): OptionsDistribution 
       ...(chain.source === 'paradex' ? ['Settlement is the Paradex BTC-USD oracle 30-minute TWAP, paid in USDC; USD/USDC parity assumed.'] : []),
       ...(chain.source === 'derive' ? ['Settlement is the Derive BTC-USD 30-minute TWAP, paid in USDC; USD/USDC parity assumed.'] : []),
       'Exchange settlement indices and averaging windows may differ from prediction-market resolution.'],
+  };
+  return { fit, reason: null, diagnostics };
+}
+
+/** Render from validated parameters, never from unvalidated stored plotting points. */
+export function optionsDistributionSummary(components: DensityComponent[], spot: number): OptionsDistribution['distribution'] {
+  const plotLow = quantile(0.001, components), plotHigh = quantile(0.999, components);
+  return {
+    family: 'positive_lognormal_basis', components, median: quantile(0.5, components),
+    p05: quantile(0.05, components), p95: quantile(0.95, components),
+    p25: quantile(0.25, components), p75: quantile(0.75, components),
+    probability_above_spot: optionsSurvival(spot, components),
+    points: Array.from({ length: 241 }, (_, i) => {
+      const price = plotLow + (plotHigh - plotLow) * i / 240;
+      return { price, density: optionsPdf(price, components), cumulative: optionsCdf(price, components) };
+    }),
   };
 }

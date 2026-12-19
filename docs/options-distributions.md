@@ -9,7 +9,9 @@ their existing meaning.
 ## Setup
 
 Run `pnpm prisma:generate` and deploy the checked-in database migration with
-`pnpm prisma:deploy` before restarting the API and worker. A dedicated
+`pnpm prisma:deploy` before restarting the API and worker, including
+`20261219000000_options_collection_attempts`. `/ready` checks the collection schema.
+A dedicated
 `implied-options` queue collects and fits chains independently of prediction-market
 analytics, every `OPTIONS_INTERVAL_MS` (default 60 seconds). No trading credentials are
 needed. Set these environment variables as appropriate:
@@ -55,10 +57,63 @@ overwrite the last good snapshot or interrupt other venues.
 
 BTC historical reads use `/v1/intelligence/BTC/distributions` with explicit
 source, expiry, model and `as_of`; they validate stored payloads and preserve
-snapshot IDs and recording times. The latest-surface endpoint currently uses
-a separate read/validation path. Unifying these paths, recording fit-rejection
-reasons, and adding separate reference-price timestamps are phase 2 work in the
-[roadmap](ROADMAP.md), not existing guarantees.
+snapshot IDs and recording times. Both historical reads and latest surfaces now
+use `src/options/validation.ts` for snapshot identity, mixture validation,
+quality gates and freshness, including the oldest saved input quote.
+
+Latest surfaces retain their existing distribution shape and add `id`,
+`recorded_at`, `quality_flags` and `rejected_distributions`. Invalid/unusable latest
+fits are withheld per expiry, without silently selecting an older fit; other
+expiries remain available. Source status now distinguishes `stale`, `unusable` and
+`invalid` from `unavailable`/`available`/`disabled`. Valid but stale fits remain
+visible and labelled. Historical probabilities remain queryable at their explicit
+cutoff even when stale/expired, with flags.
+
+Plotting points and quantiles are evaluated from validated stored components,
+not trusted from arbitrary stored point arrays; no live refit is performed.
+The historical API remains BTC-only; latest surfaces retain BTC/ETH support.
+Unknown legacy recording times remain flagged, not backfilled.
+
+## Collection diagnostics
+
+`GET /v1/assets/BTC/options-collection` returns recent persisted attempts, newest
+first, under normal API authentication and rate limits. Optional `source`, exact
+ISO `expires_at`, and `scope=source|expiry` filters; `limit` defaults to 50 and is
+capped at 100. This is a bounded audit listing, not a historical pagination API
+or a substitute for current freshness checks.
+
+Each row contains a cycle ID, source/asset, scope, model, optional exact expiry
+and settlement identity, chain observation time, cycle start, database recording
+time, outcome, reason and numerical diagnostics. Source rows summarize the venue
+request; expiry rows describe the returned chains. A feed failure has no invented
+expiry. An adapter returning no chains is explicitly `empty`/`no_chains`; the
+collector cannot infer why an adapter omitted an expiry before returning it.
+
+- Outcomes: `accepted`, `partial`, `rejected`, `empty`, `unavailable`, `error`.
+- Reasons include `feed_unavailable`, `unsupported_asset`, `no_usable_quotes`,
+  `invalid_chain`, `invalid_forward`, `insufficient_strike_coverage`, `poor_fit`,
+  `chain_identity_mismatch`, `fit_error` and `persistence_failed`.
+- Quote rejection counts distinguish stale/future, crossed/one-sided, invalid and
+  wide-spread inputs; fitter diagnostics include input/OTM/strike counts and
+  finite repricing errors where calculable.
+- Failed/rejected attempts never overwrite the last good distribution. Its exact
+  snapshot identity and observation time remain available through the distribution
+  endpoints; accepted attempts identify it by source/asset/expiry/settlement/model
+  and observation time.
+- Acceptance evidence and successful snapshots commit atomically. A storage
+  failure rolls back both, attempts to record failure evidence, and fails the
+  cycle for queue retry after other venues have been processed. A total storage
+  outage can only be reported through logs/failed jobs until persistence recovers.
+- Public diagnostics contain reason codes, not raw upstream or database errors.
+  Audit-storage failures return 503 with `Retry-After`; responses are private/no-store.
+
+The audit starts with the first post-migration collection cycle; there is no
+invented backfill. Rows are appended and currently retained without automatic
+pruning; monitor storage growth and establish retention before expanding coverage.
+No customer-facing history is deleted by this migration.
+
+Separate reference-price timestamps and hosted operational acceptance remain
+phase 2 work in the [roadmap](ROADMAP.md).
 
 ## Method
 
@@ -84,8 +139,9 @@ least three near-spot put/call pairs using the configured discount factor. A
 zero annual rate is an explicit default assumption, not a measured funding rate.
 
 Chains require at least seven distinct usable OTM strikes and two quotes on each
-side of forward. Quotes must be two-sided, uncrossed, finite, positive, at most
-three minutes old and have relative spread at most 60%. Fits exceeding 0.5% of
+side of forward. Quotes must be two-sided, uncrossed, finite, positive, not newer
+than the chain observation, at most three minutes old and have relative spread
+at most 60%. Fits exceeding 0.5% of
 forward in premium RMSE or three spread units in spread-normalized RMSE are
 rejected. Unusable chains produce no fabricated fallback distribution.
 

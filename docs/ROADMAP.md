@@ -33,8 +33,11 @@ until inspected; configuration and historical verification are not deployment pr
 
 In progress: phase 2A is locally complete, with independent options scheduling,
 global single-flight collection and 7 new worker integration tests.
-Rejection diagnostics, shared validation, reference-price
-provenance, operational monitoring and hosted acceptance remain subsequent work.
+Phase 2B is locally complete: persisted source/expiry outcomes, fit rejection
+diagnostics, shared snapshot validation and 7 new collection integration tests.
+Reference-price provenance,
+adapter-level expiry failures, operational monitoring and hosted acceptance remain
+subsequent work.
 
 Implementation order:
 

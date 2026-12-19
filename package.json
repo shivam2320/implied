@@ -30,7 +30,8 @@
     "test:pilot": "tsx --test test/pilot.integration.ts",
     "test:brief": "tsx --test test/brief.integration.ts",
     "test:options-worker": "tsx --test test/optionsWorker.integration.ts",
-    "test:integration": "pnpm test:intelligence && pnpm test:pilot && pnpm test:brief && pnpm test:options-worker && pnpm test:api"
+    "test:options-collection": "tsx --test test/optionsCollection.integration.ts",
+    "test:integration": "pnpm test:intelligence && pnpm test:pilot && pnpm test:brief && pnpm test:options-worker && pnpm test:options-collection && pnpm test:api"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

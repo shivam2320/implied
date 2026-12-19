@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import Fastify from 'fastify';
 import { validatorCompiler, serializerCompiler } from 'fastify-type-provider-zod';
 import { optionsRoutes } from '../src/options/options.routes.js';
-import { optionsAvailability, runOptionsDistributionCycle } from '../src/options/options.service.js';
+import { runOptionsDistributionCycle } from '../src/options/options.service.js';
 import { prisma } from '../src/lib/prisma.js';
 import { OptionsExchangeClient } from '../src/options/exchanges.js';
 import { optionsCallPrice, OPTIONS_MODEL_VERSION } from '../src/options/distribution.js';
-import type { OptionChain, OptionsDistribution } from '../src/options/types.js';
+import type { OptionChain } from '../src/options/types.js';
 
 test('options API validates source/expiry and scopes reads by source, model, asset and settlement', async () => {
   const reads: any[] = [];
@@ -38,16 +38,6 @@ test('options API validates source/expiry and scopes reads by source, model, ass
   } finally { prisma.optionsDistributionSnapshot.findMany = find; await app.close(); }
 });
 
-test('snapshot freshness includes its oldest underlying quote', () => {
-  const now = Date.now();
-  const fit = { observed_at: new Date(now).toISOString(), quality: { oldest_quote_at: new Date(now - 180_001).toISOString() } } as OptionsDistribution;
-  assert.equal(optionsAvailability(fit, now), 'stale');
-  fit.quality.oldest_quote_at = new Date(now - 1_000).toISOString();
-  assert.equal(optionsAvailability(fit, now), 'available');
-  fit.observed_at = new Date(now - 180_001).toISOString();
-  assert.equal(optionsAvailability(fit, now), 'stale');
-});
-
 test('a Deribit outage still allows Delta fits to be persisted with source identity', async () => {
   const now = Date.now();
   const components = [{ mu: Math.log(100) - 0.02, sigma: 0.2, weight: 1 }];
@@ -63,6 +53,10 @@ test('a Deribit outage still allows Delta fits to be persisted with source ident
   const delta = mock.method(OptionsExchangeClient.prototype, 'delta', async (asset: string) => [{ ...chain, asset }]);
   const batches: any[] = [];
   const persist = prisma.optionsDistributionSnapshot.createMany;
+  const transaction = prisma.$transaction, record = prisma.optionsCollectionAttempt.createMany;
+  const attempts: any[] = [];
+  prisma.$transaction = (async (fn: any) => fn(prisma)) as typeof transaction;
+  prisma.optionsCollectionAttempt.createMany = (async ({ data }: any) => { attempts.push(...data); return { count: data.length }; }) as typeof record;
   prisma.optionsDistributionSnapshot.createMany = (async (args: any) => { batches.push(args.data); return { count: args.data.length }; }) as typeof persist;
   try {
     await runOptionsDistributionCycle();
@@ -74,5 +68,11 @@ test('a Deribit outage still allows Delta fits to be persisted with source ident
       assert.equal(batch[0].payload.method, 'breeden_litzenberger');
       assert.ok(batch[0].payload.inputs.length >= 7);
     }
-  } finally { deribit.mock.restore(); delta.mock.restore(); derive.mock.restore(); paradex.mock.restore(); prisma.optionsDistributionSnapshot.createMany = persist; }
+    assert.ok(attempts.some((attempt) => attempt.source === 'deribit' && attempt.reason === 'feed_unavailable'));
+    assert.ok(attempts.some((attempt) => attempt.source === 'delta-india' && attempt.scope === 'expiry' && attempt.status === 'accepted'));
+  } finally {
+    deribit.mock.restore(); delta.mock.restore(); derive.mock.restore(); paradex.mock.restore();
+    prisma.optionsDistributionSnapshot.createMany = persist;
+    prisma.optionsCollectionAttempt.createMany = record; prisma.$transaction = transaction;
+  }
 });

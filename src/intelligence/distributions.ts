@@ -5,7 +5,8 @@ import { mixtureCdf, mixtureSurvival } from '../analytics/sentimentCore/distribu
 import type { MixtureParams } from '../analytics/sentimentCore/types.js';
 import type { OptionsDistribution } from '../options/types.js';
 import { AppError } from '../lib/errors.js';
-import { mixtureParams, optionPayload, predictionDiagnostics, stored } from './validation.js';
+import { mixtureParams, predictionDiagnostics, stored } from './validation.js';
+import { validateOptionsSnapshot } from '../options/validation.js';
 
 export interface DistributionRecord {
   schema_version: '1';
@@ -38,27 +39,14 @@ function base(row: { id: string; modelVersion: string; observedAt: Date; recorde
 }
 
 export function fromOptions(row: OptionsDistributionSnapshot, asOf: Date): DistributionRecord {
-  const fit = stored(optionPayload, row.payload, row.id);
-  if (row.asset !== 'BTC' || fit.source !== row.source || fit.model_version !== row.modelVersion ||
-      Date.parse(fit.observed_at) !== row.observedAt.getTime() || Date.parse(fit.expires_at) !== row.expiresAt.getTime() ||
-      fit.settlement_reference !== row.settlementReference || row.expiresAt <= row.observedAt ||
-      row.observedAt > asOf || (row.recordedAt && row.recordedAt > asOf))
-    throw new AppError(422, 'INVALID_DISTRIBUTION', 'Stored distribution identity or timestamps are inconsistent.', { distribution_id: row.id });
-  const flags = ['model_dependent_tails', 'probability_uncertainty_unavailable'];
-  if (asOf.getTime() - Math.min(Date.parse(fit.quality.oldest_quote_at), row.observedAt.getTime(), ...fit.inputs.map((q) => q.observedAt)) > MAX_QUOTE_AGE_MS) flags.push('stale');
-  if (row.expiresAt <= asOf) flags.push('expired');
-  if (fit.quality.rejected_quotes > 0) flags.push('quotes_rejected');
-  if (fit.quality.spread_normalized_rmse > 1) flags.push('fit_outside_spread');
-  if (!row.recordedAt) flags.push('availability_time_unknown');
-  if (Date.parse(fit.quality.oldest_quote_at) > row.observedAt.getTime() || fit.inputs.some((q) => q.observedAt > row.observedAt.getTime())) flags.push('future_quote');
-  const usable = !flags.includes('future_quote') && fit.quality.strike_count >= 7 && fit.quality.spread_normalized_rmse <= 3 && fit.quality.rmse_usd / fit.forward <= 0.005;
-  if (!usable) flags.push('unusable_fit');
+  if (row.asset !== 'BTC') throw new AppError(422, 'INVALID_DISTRIBUTION', 'BTC distribution required.', { distribution_id: row.id });
+  const { fit, quality } = validateOptionsSnapshot(row, asOf);
   return { ...base(row), source: row.source, settlement_reference: row.settlementReference,
     event_type: 'terminal', measure: 'risk_neutral',
     method: fit.method, spot: fit.spot, forward: fit.forward, discount_factor: fit.discount_factor,
     assumptions: fit.assumptions,
     distribution: { family: 'positive_lognormal_basis', components: fit.distribution.components },
-    inputs: fit.inputs, quality: { flags, diagnostics: fit.quality, usable },
+    inputs: fit.inputs, quality,
     uncertainty: { probability_interval: null, reason: 'No calibrated threshold-probability interval is stored.', diagnostics: null } };
 }
 
