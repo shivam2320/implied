@@ -264,6 +264,7 @@ Base path `/v1`. All routes require `x-api-key` (or `Authorization: Bearer`).
 | GET    | `/assets/:asset/dashboard` | Atomic exact-settlement dashboard contract, including immutable fit-input provenance and timestamped current raw-chain quotes |
 | GET    | `/assets/:asset/options-distributions` | Latest options distributions by source and exact expiry |
 | GET    | `/assets/:asset/options-collection` | Persisted source/expiry collection outcomes and fit rejection reasons |
+| GET    | `/assets/:asset/options-monitoring` | Freshness, collection outcome counts and shared queue telemetry |
 | GET    | `/intelligence/BTC/series`, `/status` | Historical-series discovery and current source readiness |
 | GET    | `/intelligence/BTC/distributions`, `/intelligence/BTC/distributions/:id` | Point-in-time history and immutable snapshot retrieval |
 | GET    | `/intelligence/BTC/distributions/:id/probability`, `/intelligence/BTC/comparison` | Terminal probabilities and compatibility-gated cross-source comparison |
@@ -317,6 +318,10 @@ the persistent context bar. Nearby maturities are not substituted when moving
 between pages. Holder views and cross-asset views each have one canonical page.
 Asset, page and explicit series are encoded in the URL so a dashboard context can be
 reloaded or shared without putting API credentials in the URL.
+
+The local BTC/Deribit terminal reference is available at `/terminal`: aligned
+density, interval probabilities, quantile levels and explicit freshness states.
+See [setup and versioned overlay contract](docs/terminal-reference.md).
 
 Model-health contract decisions use independent exact settlements, not every
 minute-by-minute refit. Distribution gates report 99% Wilson intervals and
@@ -428,6 +433,8 @@ Ingestion writes a snapshot only when probability/volume move beyond a threshold
 ```bash
 pnpm test              # analytics, source contracts and dashboard unit tests
 pnpm test:integration  # intelligence, pilot, brief, options worker/collection and API suites
+pnpm test:restore      # isolated synthetic PostgreSQL backup/restore drill (requires Podman)
+pnpm acceptance:api    # read-only probe; requires explicit IMPLIED_ACCEPTANCE_URL and IMPLIED_ACCEPTANCE_KEY
 pnpm verify            # unit/integration tests, types, lint, builds, Prisma and diff checks
 ```
 

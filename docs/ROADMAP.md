@@ -35,9 +35,18 @@ In progress: phase 2A is locally complete, with independent options scheduling,
 global single-flight collection and 7 new worker integration tests.
 Phase 2B is locally complete: persisted source/expiry outcomes, fit rejection
 diagnostics, shared snapshot validation and 7 new collection integration tests.
-Reference-price provenance,
-adapter-level expiry failures, operational monitoring and hosted acceptance remain
-subsequent work.
+Phase 2C is locally complete: reference-price provenance across options adapters,
+persisted metadata and consistent API/freshness handling with legacy unknowns.
+Phase 2D is locally complete: adapter-level omitted-expiry evidence, settlement
+exclusions and Derive per-expiry failures are persisted in the collection audit.
+Phase 2E adds local operational telemetry for freshness, collection outcomes,
+queue backlog/delay and existing HTTP error metrics, with an operator runbook.
+Phase 2F is locally complete: a repeatable isolated logical backup/restore drill
+and retention/recovery runbook, with preserved history and integrity checks.
+Phase 2G adds a read-only API acceptance command with pinned snapshot/cutoff
+checks and sanitized evidence reports, verified against the local assembled API.
+Actual hosted execution, alert wiring, approved retention/recovery targets and
+deployment backup/restore acceptance remain subsequent work.
 
 Implementation order:
 
@@ -58,6 +67,12 @@ recovery, backup restoration and measured service behavior. Agree service target
 from pilot requirements rather than publishing an unmeasured SLA.
 
 ## Phase 3 — One correct terminal integration
+
+Local reference implementation: `/terminal`, with the versioned snapshot overlay
+endpoint, shared probability evaluation, price-axis-aligned density, linear/log
+scales, interval selection, quantile levels, provenance and explicit quality
+states. See [local terminal reference](terminal-reference.md).
+Hosting remains deferred by product direction; it does not block local work.
 
 Initial reference scope: BTC, Deribit, one explicit expiry, using the existing
 Lightweight Charts dependency. Confirm or change the actual integration target

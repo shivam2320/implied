@@ -9,6 +9,7 @@ import type { OptionsDistribution, OptionsSource } from './types.js';
 import { validateOptionsSnapshot } from './validation.js';
 import { persistCollection, type CollectionAttempt } from './collection.js';
 import { AppError } from '../lib/errors.js';
+import type { AdapterOmission } from './adapterDiagnostics.js';
 
 const client = new OptionsExchangeClient(config.options);
 
@@ -18,11 +19,17 @@ export async function runOptionsDistributionCycle(): Promise<void> {
   const cycleId = randomUUID(), startedAt = new Date();
   let persistenceFailed = false;
   for (const asset of config.options.assets) {
-    const results = await Promise.allSettled([client.deribit(asset), client.delta(asset), client.derive(asset), client.paradex(asset)]);
+    const omissions: AdapterOmission[][] = [[], [], [], []];
+    const results = await Promise.allSettled([client.deribit(asset, omissions[0]), client.delta(asset, omissions[1]),
+      client.derive(asset, omissions[2]), client.paradex(asset, omissions[3])]);
     for (const [index, result] of results.entries()) {
       const source = ['deribit', `delta-${config.options.deltaVenue}`, 'derive', 'paradex'][index]!;
       const base = { cycleId, source, asset, startedAt, modelVersion: OPTIONS_MODEL_VERSION };
-      const attempts: CollectionAttempt[] = [], fits: OptionsDistribution[] = [];
+      const attempts: CollectionAttempt[] = omissions[index]!.map((omission) => ({
+        ...base, scope: 'expiry', expiresAt: new Date(omission.expiresAt),
+        settlementReference: omission.settlementReference, status: omission.status,
+        reason: omission.reason, diagnostics: omission.diagnostics,
+      })), fits: OptionsDistribution[] = [];
       const unsupported = asset !== 'BTC' && ['derive', 'paradex'].includes(source);
       if (result.status === 'fulfilled') for (const chain of result.value) {
         const attempt: CollectionAttempt = { ...base, scope: 'expiry',
@@ -53,8 +60,10 @@ export async function runOptionsDistributionCycle(): Promise<void> {
         fits.length === attempts.length ? 'accepted' : fits.length ? 'partial' : 'rejected';
       attempts.push({ ...base, scope: 'source', status,
         reason: unsupported ? 'unsupported_asset' : result.status === 'rejected' ? 'feed_unavailable' :
-          !attempts.length ? 'no_chains' : fits.length !== attempts.length ? 'one_or_more_fits_rejected' : null,
-        diagnostics: { chains: result.status === 'fulfilled' ? result.value.length : 0, fitted_chains: fits.length } });
+          !attempts.length ? 'no_chains' : omissions[index]!.length ? 'one_or_more_expiries_omitted' :
+            fits.length !== attempts.length ? 'one_or_more_fits_rejected' : null,
+        diagnostics: { chains: result.status === 'fulfilled' ? result.value.length : 0, fitted_chains: fits.length,
+          omitted_expiries: omissions[index]!.length } });
       try {
         await persistCollection(fits, attempts);
         logger.info({ source, asset, status, fits: fits.length, cycleId }, 'options collection recorded');

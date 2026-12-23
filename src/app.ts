@@ -7,6 +7,7 @@ import websocket from '@fastify/websocket';
 import swagger from '@fastify/swagger';
 import scalar from '@scalar/fastify-api-reference';
 import fastifyMetrics from 'fastify-metrics';
+import { registerOptionsMetrics } from './options/metrics.js';
 import {
   serializerCompiler,
   validatorCompiler,
@@ -54,6 +55,7 @@ export async function buildApp() {
   await app.register(errorHandlerPlugin);
 
   await app.register(fastifyMetrics.default, { endpoint: '/metrics' });
+  registerOptionsMetrics(app);
 
   // ─── Security & hardening ───────────────────────────────────────────────
   await app.register(helmet, { contentSecurityPolicy: false });

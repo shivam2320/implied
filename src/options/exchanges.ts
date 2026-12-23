@@ -2,6 +2,7 @@ import { paradexChains } from './paradex.js';
 import { deriveChains } from './derive.js';
 import { z } from 'zod';
 import type { OptionChain, OptionsSource } from './types.js';
+import { AdapterDiagnostics, type AdapterOmission } from './adapterDiagnostics.js';
 
 type Fetcher = typeof fetch;
 const number = z.union([z.number(), z.string().min(1)]).transform(Number).refine(Number.isFinite);
@@ -29,12 +30,13 @@ type Instrument = z.infer<typeof instrumentSchema>;
 type Product = z.infer<typeof productSchema>;
 const YEAR_MS = 365.25 * 86_400_000;
 
-async function request(url: string, fetcher: Fetcher): Promise<{ result: unknown; meta?: { after?: string | null } }> {
+async function request(url: string, fetcher: Fetcher): Promise<{ result: unknown; receivedAt: number; meta?: { after?: string | null } }> {
   const response = await fetcher(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) });
   if (!response.ok) throw new Error(`Options feed HTTP ${response.status} from ${new URL(url).hostname}`);
   const body = await response.json() as { result?: unknown; error?: unknown; success?: boolean; meta?: { after?: string | null } };
+  const receivedAt = Date.now();
   if (body.error || body.success === false || body.result == null) throw new Error('Options feed returned an invalid result');
-  return { result: body.result, meta: body.meta };
+  return { result: body.result, receivedAt, meta: body.meta };
 }
 
 function records<T>(data: unknown, schema: z.ZodType<T, unknown>): T[] {
@@ -53,14 +55,15 @@ export class OptionsExchangeClient {
 
   constructor(private readonly settings: { deriveUrl?: string; deribitUrl: string; deltaUrl: string; deltaVenue: 'india' | 'global'; annualRate: number }, private readonly fetcher: Fetcher = fetch) {}
 
-  async paradex(asset: string): Promise<OptionChain[]> { return paradexChains(asset, this.fetcher); }
+  async paradex(asset: string, omissions: AdapterOmission[] = []): Promise<OptionChain[]> { return paradexChains(asset, this.fetcher, omissions); }
 
-  async derive(asset: string): Promise<OptionChain[]> {
-    return deriveChains(asset, this.settings.deriveUrl ?? 'https://api.derive.xyz/v3', this.fetcher);
+  async derive(asset: string, omissions: AdapterOmission[] = []): Promise<OptionChain[]> {
+    return deriveChains(asset, this.settings.deriveUrl ?? 'https://api.derive.xyz/v3', this.fetcher, omissions);
   }
 
-  async deribit(asset: string): Promise<OptionChain[]> {
+  async deribit(asset: string, omissions: AdapterOmission[] = []): Promise<OptionChain[]> {
     const url = this.settings.deribitUrl;
+    const indexName = `${asset.toLowerCase()}_usd`;
     let metadata = this.instruments.get(asset);
     if (!metadata || Date.now() - metadata.fetchedAt > 3_600_000) {
       const data = await request(`${url}/public/get_instruments?currency=${asset}&kind=option&expired=false`, this.fetcher);
@@ -70,7 +73,7 @@ export class OptionsExchangeClient {
     }
     const [bookResult, indexResult] = await Promise.allSettled([
       request(`${url}/public/get_book_summary_by_currency?currency=${asset}&kind=option`, this.fetcher),
-      request(`${url}/public/get_index_price?index_name=${asset.toLowerCase()}_usd`, this.fetcher),
+      request(`${url}/public/get_index_price?index_name=${indexName}`, this.fetcher),
     ]);
     if (bookResult.status === 'rejected') throw bookResult.reason;
     if (indexResult.status === 'rejected') throw indexResult.reason;
@@ -78,11 +81,17 @@ export class OptionsExchangeClient {
     const observedAt = Date.now();
     const instruments = new Map(metadata.rows.filter((i) => i.is_active && i.base_currency === asset && i.quote_currency === asset && i.settlement_currency === asset).map((i) => [i.instrument_name, i]));
     const chains = new Map<number, OptionChain>();
+    const diagnostics = new AdapterDiagnostics(omissions);
+    for (const i of instruments.values()) if (i.price_index === indexName) {
+      diagnostics.add(i.expiration_timestamp, `deribit:${i.price_index}:delivery`);
+    }
     for (const q of records(bookResult.value.result, summarySchema)) {
       const i = instruments.get(q.instrument_name);
-      if (!i || i.expiration_timestamp <= observedAt) continue;
+      if (!i || i.expiration_timestamp <= observedAt || i.price_index !== indexName) continue;
       const chain: OptionChain = chains.get(i.expiration_timestamp) ?? {
         source: 'deribit', asset, expiresAt: i.expiration_timestamp, observedAt, spot,
+        spotReference: { source: 'deribit', reference: indexName, field: 'index_price', instrument: null,
+          observed_at: null, received_at: new Date(indexResult.value.receivedAt).toISOString(), timestamp_basis: 'receipt_only' },
         forward: q.underlying_price, discountFactor: 1,
         settlementReference: `deribit:${i.price_index}:delivery`, quotes: [],
       };
@@ -92,6 +101,7 @@ export class OptionsExchangeClient {
         bid: q.bid_price * spot, ask: q.ask_price * spot, observedAt: q.creation_timestamp });
       chains.set(i.expiration_timestamp, chain);
     }
+    diagnostics.finish([...chains.values()]);
     return [...chains.values()];
   }
 
@@ -112,21 +122,30 @@ export class OptionsExchangeClient {
     throw new Error('Delta product pagination exceeded limit');
   }
 
-  async delta(asset: string): Promise<OptionChain[]> {
+  async delta(asset: string, omissions: AdapterOmission[] = []): Promise<OptionChain[]> {
     const products = new Map((await this.deltaProducts()).filter((p) => p.underlying_asset.symbol === asset && p.contract_value > 0).map((p) => [p.id, p]));
     const data = await request(`${this.settings.deltaUrl}/v2/tickers?contract_types=call_options,put_options&underlying_asset_symbols=${asset}`, this.fetcher);
     const observedAt = Date.now();
     const chains = new Map<string, OptionChain>();
+    const diagnostics = new AdapterDiagnostics(omissions);
+    for (const p of products.values()) {
+      diagnostics.add(Date.parse(p.settlement_time), `delta-${this.settings.deltaVenue}:${p.spot_index.symbol}:settlement`);
+    }
     for (const q of records(data.result, tickerSchema)) {
       const p = products.get(q.product_id);
       if (!p) continue;
       const expiry = Date.parse(p.settlement_time);
       if (!Number.isFinite(expiry) || expiry <= observedAt) continue;
+      const quoteAt = timestampMs(q.timestamp);
+      if (!Number.isFinite(new Date(quoteAt).getTime())) continue;
       const reference = `delta-${this.settings.deltaVenue}:${p.spot_index.symbol}:settlement`;
       const key = `${expiry}:${reference}`;
       const chain: OptionChain = chains.get(key) ?? {
         source: `delta-${this.settings.deltaVenue}` as OptionsSource, asset, expiresAt: expiry, observedAt,
         spot: q.spot_price, forward: null,
+        spotReference: { source: `delta-${this.settings.deltaVenue}`, reference: p.spot_index.symbol,
+          field: 'spot_price', instrument: p.symbol, observed_at: new Date(quoteAt).toISOString(),
+          received_at: new Date(data.receivedAt).toISOString(), timestamp_basis: 'provider_snapshot' },
         discountFactor: Math.exp(-this.settings.annualRate * (expiry - observedAt) / YEAR_MS),
         settlementReference: reference, quotes: [],
       };
@@ -134,9 +153,10 @@ export class OptionsExchangeClient {
       // position notional and must NOT be applied to these prices.
       chain.quotes.push({ instrument: p.symbol, strike: p.strike_price,
         type: p.contract_type === 'call_options' ? 'call' : 'put',
-        bid: q.quotes.best_bid, ask: q.quotes.best_ask, observedAt: timestampMs(q.timestamp) });
+        bid: q.quotes.best_bid, ask: q.quotes.best_ask, observedAt: quoteAt });
       chains.set(key, chain);
     }
+    diagnostics.finish([...chains.values()]);
     return [...chains.values()];
   }
 }

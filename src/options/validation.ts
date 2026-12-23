@@ -3,6 +3,7 @@ import type { OptionsDistributionSnapshot } from '@prisma/client';
 import { components, stored, timestamp } from '../lib/distributionValidation.js';
 import { AppError } from '../lib/errors.js';
 import { MAX_QUOTE_AGE_MS } from './distribution.js';
+import { assessSpotReference, spotReferenceSchema } from './referencePrice.js';
 
 const positive = z.number().finite().positive();
 const finite = z.number().finite();
@@ -11,6 +12,7 @@ export const optionPayload = z.object({
   observed_at: timestamp, expires_at: timestamp, settlement_reference: z.string().min(1), model_version: z.string().min(1),
   measure: z.literal('risk_neutral'), method: z.literal('breeden_litzenberger'),
   spot: positive, forward: positive, discount_factor: positive,
+  spot_reference: spotReferenceSchema.nullable().optional().default(null),
   distribution: z.object({ family: z.literal('positive_lognormal_basis'), components }),
   inputs: z.array(z.object({ instrument: z.string().min(1), strike: positive, type: z.enum(['call', 'put']),
     bid: finite.nonnegative(), ask: finite.nonnegative(), observedAt: finite }).refine((q) => q.ask >= q.bid)).min(7).max(20000),
@@ -32,7 +34,11 @@ export function validateOptionsSnapshot(row: OptionsDistributionSnapshot, asOf: 
       row.observedAt > asOf || (row.recordedAt && row.recordedAt > asOf)) {
     throw new AppError(422, 'INVALID_DISTRIBUTION', 'Stored distribution identity or timestamps are inconsistent.', { distribution_id: row.id });
   }
-  const flags = ['model_dependent_tails', 'probability_uncertainty_unavailable'];
+  const reference = assessSpotReference(fit.spot_reference, row.source, row.asset, row.observedAt.getTime(), asOf.getTime(), MAX_QUOTE_AGE_MS);
+  if (reference.flags.includes('invalid_spot_reference')) {
+    throw new AppError(422, 'INVALID_DISTRIBUTION', 'Stored reference-price provenance is inconsistent.', { distribution_id: row.id });
+  }
+  const flags = ['model_dependent_tails', 'probability_uncertainty_unavailable', ...reference.flags];
   if (asOf.getTime() - Math.min(Date.parse(fit.quality.oldest_quote_at), row.observedAt.getTime(),
     ...fit.inputs.map((q) => q.observedAt)) > MAX_QUOTE_AGE_MS) flags.push('stale');
   if (row.expiresAt <= asOf) flags.push('expired');
@@ -41,8 +47,8 @@ export function validateOptionsSnapshot(row: OptionsDistributionSnapshot, asOf: 
   if (!row.recordedAt) flags.push('availability_time_unknown');
   if (Date.parse(fit.quality.oldest_quote_at) > row.observedAt.getTime() ||
       fit.inputs.some((q) => q.observedAt > row.observedAt.getTime())) flags.push('future_quote');
-  const usable = !flags.includes('future_quote') && fit.quality.strike_count >= 7 &&
+  const usable = reference.usable && !flags.includes('future_quote') && fit.quality.strike_count >= 7 &&
     fit.quality.spread_normalized_rmse <= 3 && fit.quality.rmse_usd / fit.forward <= 0.005;
   if (!usable) flags.push('unusable_fit');
-  return { fit, quality: { flags, usable, diagnostics: fit.quality } };
+  return { fit, quality: { flags: [...new Set(flags)], usable, diagnostics: fit.quality } };
 }

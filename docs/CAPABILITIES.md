@@ -34,6 +34,8 @@ Existing trading prototype work is preserved; moving it is a deferred decision.
 | Options fitting | `src/options/distribution.ts` | Positive lognormal basis; unit mass and forward constraint; quote/fit gates; risk-neutral measure |
 | Options snapshots | `src/options/options.service.ts`, `validation.ts`, `prisma/schema.prisma` | Successful fits persisted; latest API and history share snapshot validation/quality rules |
 | Collection diagnostics | `src/options/collection.ts`, `OptionsCollectionAttempt` | Durable source/expiry outcomes, rejection counts and atomic snapshot/acceptance writes |
+| Options reference-price provenance | `src/options/referencePrice.ts`, venue adapters | Frozen source/field/ticker identity and timestamp basis; receipt-only and missing history explicitly unverified |
+| Options operational telemetry | `src/options/monitoring.ts`, options worker | Shared freshness states, hourly outcomes, collection recency, queue backlog/age and job timing logs |
 | Historical BTC intelligence | `src/intelligence/service.ts`, `distributions.ts`, `validation.ts` | Explicit source/model/expiry and observation/recording cutoffs; BTC-only |
 | Snapshot integrity | `prisma/migrations/20261209010000_intelligence_integrity/migration.sql` | Recorded-row updates blocked; legacy unknown recording times excluded from point-in-time reads |
 | Distribution/repricing research | `dashboard/components/IntelligenceWorkspace.tsx`, `DistributionCurve.tsx`, `ProbabilityChanges.tsx` | Historical comparison requires compatible identity and quality |
@@ -41,7 +43,7 @@ Existing trading prototype work is preserved; moving it is a deferred decision.
 | Research brief | `src/intelligence/brief.ts`, `dashboard/components/OptionsBrief.tsx` | Descriptive options metrics and historical changes |
 | Access controls | `src/plugins/auth.ts`, `entitlements.ts`, `src/app.ts` | Expiring/revocable keys and rate limits; partner-specific packaging remains future work |
 | Operational surfaces | `src/api/system.routes.ts`, `src/intelligence/service.ts`, `monitoring/` | Process/dependency health differs from usable data readiness; hosted operation unverified |
-| Candle chart | `dashboard/components/TradingViewPriceChart.tsx` | Lightweight Charts; separate axis from distribution; no aligned density overlay |
+| Candle chart / terminal reference | `dashboard/components/TradingViewPriceChart.tsx`, `dashboard/components/TerminalReference.tsx` | Existing chart plus `/terminal` BTC/Deribit price-axis-aligned density reference; versioned contract, linear/log scales and interval probabilities |
 | Trading prototype | `TradeWorkspace.tsx`, `DeriveTrade.tsx`, `ParadexTrade.tsx`, `dashboard/lib/*Execution.ts` | Existing work; not the institutional product commitment or evidence of verified execution |
 | Terminal distribution contract / SDK | Roadmap phase 3 / phase 5 | Planned; no external design partner identified |
 
@@ -87,14 +89,16 @@ prototype. Labs are hidden from navigation, not necessarily inaccessible.
    still shared. Hosted collection/recovery acceptance remains phase 2 work.
 2. Latest and historical options reads now share validation/quality rules; latest
    surfaces withhold invalid/unusable fits and explicitly report rejection reasons.
-3. The worker persists source and per-returned-expiry outcomes, including fitter
-   rejection counts; adapters may omit expiries before returning chains, so
-   adapter-level per-expiry failure diagnostics remain incomplete.
-4. Options payloads lack a separate reference-price observation timestamp and
-   explicit partner density units. Unknown historical metadata must remain unknown.
-5. A candle chart plus a separate curve is not a price-axis-aligned overlay.
-6. Partner integration, measured service commitments and backup/restore acceptance
-   remain unverified.
+3. The worker persists source, returned-expiry and known omitted-expiry outcomes.
+   Unsupported/malformed metadata and individual quotes dropped within returned
+   chains are not a complete contract/quote-level audit.
+4. New options payloads preserve reference-price provenance; old metadata remains
+   unknown and Deribit exposes receipt time rather than an invented observation
+   time. The local overlay contract explicitly declares density per USD/BTC.
+5. `/terminal` provides a price-axis-aligned reference overlay; external partner
+   integration acceptance remains outstanding. See [terminal reference](terminal-reference.md).
+6. Partner integration, measured service commitments and hosted backup/restore
+   acceptance remain unverified. Synthetic isolated restoration is tested locally.
 
 ## Local release verification
 
@@ -202,6 +206,129 @@ intended database; `/ready` now checks `options_collection_schema`. The migratio
 is additive; rollback may leave the audit table intact. No existing service data,
 hosted deployment or live collection was changed by this verification.
 
-Reference-price provenance, adapter-level omitted-expiry diagnostics, storage
+At the end of phase 2B, reference-price provenance, adapter-level omitted-expiry diagnostics, storage
 retention planning, monitoring/restore exercises and hosted acceptance remain
 phase 2 work.
+
+## Phase 2C — Reference-price provenance
+
+Completed locally on 19 December 2026:
+
+- Deribit, Delta, Derive and Paradex adapters retain the origin and timestamps of
+  the exact value used as `spot`; later chain assembly or other ticker updates
+  cannot refresh that value's timestamp.
+- Fits persist `spot_reference` in the existing JSON payload; latest/historical
+  distributions and probability responses expose it with OpenAPI schemas.
+- Shared validation rejects malformed, inconsistent, future and stale-at-fit
+  references. Later historical cutoffs flag aging without changing the saved fit.
+- Deribit remains receipt-only because its index response has no observation
+  timestamp; other venue timestamps identify provider snapshots, not index ticks.
+- Missing historical metadata stays null and explicitly unverified; no backfill,
+  schema migration or current-price substitution.
+
+Verification: 353 unit tests and 35 integration tests passed on isolated
+PostgreSQL 16 / Redis 8, plus backend typecheck/lint/build, dashboard build and
+whitespace checks. New coverage includes independent Deribit receipt timing,
+venue provenance, stale/future/mismatched-reference rejection, point-in-time
+freshness, JSON persistence/API serialization and unchanged legacy payloads.
+Existing 20 migrations applied successfully to the disposable test database.
+No live venue collection or hosted release was performed.
+
+At the end of phase 2C, next steps were adapter-level omitted-expiry diagnostics, operational monitoring,
+retention/restore planning and hosted acceptance.
+
+## Phase 2D — Adapter omission diagnostics
+
+Completed locally on 19 December 2026:
+
+- Supported expiries omitted by Deribit, Delta, Derive and Paradex now produce
+  grouped audit evidence keyed by exact expiry and settlement reference.
+- Settlement-window exclusions, missing/filtered books and Derive per-expiry
+  request failures are distinguished without inventing observation timestamps.
+- Healthy chains continue to fit; omitted-expiry evidence survives a rejected
+  Derive request and participates in existing transactional collection writes.
+- Source summaries count omissions and distinguish partial collection from
+  empty results; the existing authenticated audit endpoint exposes the evidence.
+- Whole-feed failures remain source-level; unsupported/unparseable metadata
+  does not establish an expiry. No migration or historical backfill is required.
+
+Verification: 357 unit tests and 36 integration tests passed with isolated
+PostgreSQL 16 / Redis 8, plus typecheck, lint, backend build and whitespace checks.
+Coverage includes cached metadata, settlement identity separation, grouped empty
+books, healthy-expiry isolation, all-expiry failure evidence and audit API storage.
+All 20 existing migrations applied to the disposable database.
+
+At the end of phase 2D, operational monitoring, retention/restore planning and
+hosted acceptance remained.
+
+## Phase 2E — Operational telemetry
+
+Completed locally on 19 December 2026:
+
+- Authenticated `/v1/assets/:asset/options-monitoring` combines shared latest-data
+  quality states, source collection recency and one-hour persisted outcome counts.
+- Reports disabled/unsupported/unknown/overdue collection explicitly; recent
+  failures cannot masquerade as successful collection.
+- Shared options queue counts, pause state, waiting age and active elapsed time
+  complement structured worker start/finish timing logs.
+- Dependency failures return retryable 503 errors; existing Prometheus HTTP
+  metrics record these failures. No new high-cardinality metric labels.
+- [Operator runbook](options-monitoring.md) documents signal semantics, initial
+  detection thresholds, HTTP error queries and recovery checks.
+
+Verification: 357 unit tests and 39 integration tests passed with disposable
+PostgreSQL 16 / Redis 8. Typecheck, lint, backend build and whitespace checks passed.
+New integration coverage includes fresh/stale/rejected data, overdue and unknown
+collection, configuration/asset exclusions, real backlog and pause state, storage
+and Redis failures, authentication and HTTP error metrics. Existing worker
+restart/retry, outage isolation and graceful-drain tests also passed.
+
+No migration is required. Hosted scrape/export and notification wiring, measured
+service targets, retention/restore exercises and hosted acceptance remained at
+the end of phase 2E.
+
+## Phase 2F — Isolated backup/restore and retention planning
+
+Completed locally on 19 December 2026:
+
+- `pnpm test:restore` creates its own PostgreSQL 16 container and isolated source/
+  restore databases, applies all migrations, dumps synthetic data and restores
+  into an empty destination. It never accepts or uses an existing database URL.
+- Verifies exact snapshot/audit preservation, migration checksums, fixed-cutoff
+  probability reproduction and legacy null recording times.
+- Exercises restored immutability/backfill triggers, unique snapshot identity,
+  audit-status constraints and new recording-time defaults.
+- Writes a gitignored evidence report and removes disposable database resources.
+- [Retention/recovery runbook](backup-retention.md) preserves existing history,
+  supplies read-only storage inventory and defines hosted restore acceptance.
+
+Verification: the drill passed on PostgreSQL 16.14 with all 20 migrations, two
+options snapshots and two audit records. Measured synthetic dump/restore time:
+256 ms / 1,310 ms (not production RPO/RTO). Typecheck, targeted script lint,
+backend build and whitespace checks passed.
+
+No migration or pruning policy was deployed. Hosted backups/PITR, production
+data/roles, customer-facing recovery, approved retention periods, actual RPO/RTO
+and hosted alerting remain deployment acceptance work.
+
+## Phase 2G — Read-only API acceptance tooling
+
+Completed locally on 19 December 2026:
+
+- `pnpm acceptance:api` checks an explicitly supplied API origin/key using only
+  GET requests, without deploying or changing worker/database state.
+- Validates authentication, readiness, fresh snapshot identity, exact-series
+  history and fixed-cutoff probability reproduction/complement/reconciliation.
+- Checks collection evidence, monitoring and invalid-query handling; records
+  HTTP status/timing, pinned identity and quality flags in a sanitized report.
+- Rejects redirects, non-loopback plaintext HTTP and malformed origin settings.
+- [Acceptance guide](api-acceptance.md) separates automated checks from the
+  remaining operator-owned hosted recovery, alerts and service-target gates.
+
+Verification: 361 unit tests and the 14-test collection integration suite passed
+using isolated PostgreSQL 16 / Redis 8. The probe passed against the assembled
+authenticated API and detected a corrupted probability response. Typecheck,
+targeted script lint, backend build and whitespace checks passed.
+
+No hosted endpoint was probed and no deployment was performed. Hosted Phase 2
+acceptance remains incomplete until actual deployment evidence is collected.

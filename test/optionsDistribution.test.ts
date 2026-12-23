@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fitOptionsDistribution, optionsCallPrice, optionsCdf, optionsPdf } from '../src/options/distribution.js';
 import type { OptionChain } from '../src/options/types.js';
 import { OptionsExchangeClient, timestampMs } from '../src/options/exchanges.js';
+import type { AdapterOmission } from '../src/options/adapterDiagnostics.js';
 
 const now = Date.UTC(2026, 10, 28);
 function chain(): OptionChain {
@@ -83,6 +84,12 @@ test('Deribit uses metadata expiries and index spot to convert inverse premiums'
   assert.equal(c!.quotes[0]!.bid, 1);
   assert.equal(c!.quotes[0]!.ask, 2);
   assert.equal(c!.forward, 105);
+  assert.equal(c!.spotReference?.source, 'deribit');
+  assert.equal(c!.spotReference?.reference, 'btc_usd');
+  assert.equal(c!.spotReference?.field, 'index_price');
+  assert.equal(c!.spotReference?.timestamp_basis, 'receipt_only');
+  assert.equal(c!.spotReference?.observed_at, null);
+  assert.ok(Date.parse(c!.spotReference!.received_at) <= c!.observedAt);
   await client.deribit('BTC');
   assert.equal(requests.filter((r) => r.includes('get_instruments')).length, 1);
 });
@@ -111,4 +118,38 @@ test('Delta paginates metadata, keeps exact settlement and per-unit premiums', a
   assert.equal(c!.source, 'delta-india');
   assert.equal(timestampMs(now / 1000), now);
   assert.equal(timestampMs(now), now);
+});
+
+test('Deribit reports missing books by supported expiry on fresh and cached metadata', async () => {
+  const expiry = Date.now() + 86_400_000;
+  const base = { instrument_name: 'missing', expiration_timestamp: expiry, strike: 100,
+    option_type: 'call', is_active: true, base_currency: 'BTC', quote_currency: 'BTC',
+    settlement_currency: 'BTC', price_index: 'btc_usd' };
+  const fetcher: typeof fetch = async (url) => new Response(JSON.stringify({ result: String(url).includes('get_instruments')
+    ? [base, { ...base, instrument_name: 'missing-put' },
+      { ...base, instrument_name: 'wrong-index', expiration_timestamp: expiry + 86_400_000, price_index: 'eth_usd' }]
+    : String(url).includes('get_index_price') ? { index_price: 100 } : [] }));
+  const client = new OptionsExchangeClient({ deribitUrl: 'https://example.test', deltaUrl: '', deltaVenue: 'india', annualRate: 0 }, fetcher);
+  for (let i = 0; i < 2; i++) {
+    const omissions: AdapterOmission[] = [];
+    assert.deepEqual(await client.deribit('BTC', omissions), []);
+    assert.equal(omissions.length, 1);
+    assert.equal(omissions[0]!.expiresAt, expiry);
+    assert.equal(omissions[0]!.reason, 'no_usable_quotes');
+    assert.equal(omissions[0]!.diagnostics.instruments, 2);
+  }
+});
+
+test('Delta omitted series retain separate settlement identities at the same expiry', async () => {
+  const expiry = new Date(Date.now() + 86_400_000).toISOString();
+  const fetcher: typeof fetch = async (url) => new Response(JSON.stringify({ result: String(url).includes('/products')
+    ? [1, 2].map((id) => ({ id, symbol: `C-${id}`, settlement_time: expiry, strike_price: 100,
+      contract_type: 'call_options', notional_type: 'vanilla', is_quanto: false, contract_value: 1,
+      underlying_asset: { symbol: 'BTC' }, quoting_asset: { symbol: 'USD' }, spot_index: { symbol: `index-${id}` } }))
+    : [] }));
+  const client = new OptionsExchangeClient({ deribitUrl: '', deltaUrl: 'https://example.test', deltaVenue: 'global', annualRate: 0 }, fetcher);
+  const omissions: AdapterOmission[] = [];
+  assert.deepEqual(await client.delta('BTC', omissions), []);
+  assert.equal(omissions.length, 2);
+  assert.deepEqual(omissions.map((o) => o.settlementReference), ['delta-global:index-1:settlement', 'delta-global:index-2:settlement']);
 });

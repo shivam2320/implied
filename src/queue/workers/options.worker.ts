@@ -11,7 +11,16 @@ export async function createOptionsWorker(): Promise<Worker> {
   await optionsQueue.setGlobalConcurrency(1);
   const worker = new Worker(
     QUEUE_NAMES.options,
-    async () => runOptionsDistributionCycle(),
+    async (job) => {
+      const startedAt = Date.now();
+      logger.info({ jobId: job.id, attempt: job.attemptsMade + 1,
+        queueDelayMs: Math.max(0, startedAt - job.timestamp - (job.opts.delay ?? 0)) }, 'options collection job started');
+      try {
+        await runOptionsDistributionCycle();
+      } finally {
+        logger.info({ jobId: job.id, durationMs: Date.now() - startedAt }, 'options collection job finished');
+      }
+    },
     { connection: bullConnection, concurrency: 1 },
   );
   worker.on('failed', (job, err) => logger.error({ jobId: job?.id, err }, 'options collection job failed'));

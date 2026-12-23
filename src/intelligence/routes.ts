@@ -6,6 +6,7 @@ import { optionsBrief } from './brief.js';
 import { AppError } from '../lib/errors.js';
 import { history, getDistribution, sourceStatus, listSeries } from './service.js';
 import { compare, probability } from './distributions.js';
+import { buildOverlay, overlayResponse } from './overlay.js';
 import { response, historyResponse, distributionResponse, probabilityResponse, comparisonResponse, statusResponse, seriesResponse } from './response.schema.js';
 
 const time = z.string().datetime({ offset: true });
@@ -59,6 +60,11 @@ export async function intelligenceRoutes(app: FastifyInstance): Promise<void> {
   app.get(`${root}/distributions/:id`, { config: routeConfig, schema: { tags: ['intelligence'], params: idParams, querystring: asOf, response: response(distributionResponse) } }, async (req) => {
     const q = asOf.parse(req.query); checkTime(q.as_of);
     return { data: await getDistribution(idParams.parse(req.params).id, q.as_of) };
+  });
+  app.get(`${root}/distributions/:id/overlay`, { config: routeConfig, schema: { tags: ['intelligence'],
+    summary: 'Versioned BTC Deribit price-axis density overlay', params: idParams, querystring: asOf, response: response(overlayResponse) } }, async (req) => {
+    const q = asOf.parse(req.query); checkTime(q.as_of);
+    return { data: buildOverlay(await getDistribution(idParams.parse(req.params).id, q.as_of), q.as_of) };
   });
   const probabilityQuery = asOf.extend(threshold).strict();
   app.get(`${root}/distributions/:id/probability`, { config: routeConfig, schema: { tags: ['intelligence'], params: idParams, querystring: probabilityQuery, response: response(probabilityResponse.extend({ schema_version: z.literal('1'), as_of: time })) } }, async (req) => {

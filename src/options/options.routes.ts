@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AssetParam } from '../api/shared.schema.js';
 import { getOptionsDistributions } from './options.service.js';
 import { collectionQuery, collectionResponse, getOptionsCollection } from './collection.js';
+import { getOptionsMonitoring, monitoringResponse } from './monitoring.js';
 
 const Query = z.object({
   source: z.enum(['derive', 'deribit', 'delta-india', 'delta-global', 'paradex']).optional(),
@@ -10,6 +11,15 @@ const Query = z.object({
 });
 
 export async function optionsRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/assets/:asset/options-monitoring', {
+    schema: { tags: ['insights'], summary: 'Options freshness, collection outcomes and shared queue telemetry',
+      params: AssetParam, response: { 200: monitoringResponse } },
+  }, async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { asset } = req.params as { asset: string };
+    try { return { data: await getOptionsMonitoring(asset) }; }
+    catch (error) { reply.header('Retry-After', '5'); throw error; }
+  });
   app.get('/assets/:asset/options-collection', {
     schema: { tags: ['insights'], summary: 'Recent persisted options collection outcomes and fit rejection reasons',
       params: AssetParam, querystring: collectionQuery, response: { 200: collectionResponse } },

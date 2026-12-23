@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { components, mixtureParams, timestamp } from './validation.js';
+import { spotReferenceSchema } from '../options/referencePrice.js';
 
 const uncertainty = z.object({ probability_interval: z.null(), reason: z.string(), diagnostics: z.unknown().nullable() });
 const eventType = z.enum(['terminal', 'mixed_or_unknown']);
@@ -7,6 +8,7 @@ const measure = z.enum(['risk_neutral', 'prediction_market_implied']);
 const metadata = {
   model_version: z.string(), source: z.string(), observed_at: timestamp, recorded_at: timestamp.nullable(),
   expires_at: timestamp.nullable(), settlement_reference: z.string().nullable(), event_type: eventType, measure,
+  spot_reference: spotReferenceSchema.nullable(),
 };
 export const distributionResponse = z.object({
   schema_version: z.literal('1'), id: z.string(), asset: z.literal('BTC'), ...metadata,

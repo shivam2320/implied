@@ -12,6 +12,8 @@ coverage/
 !test/optionsDistribution.test.ts
 !test/optionsRoutes.test.ts
 !test/optionsQuality.test.ts
+!test/optionsReference.test.ts
+!test/paradex.test.ts
 !test/spotFreshness.test.ts
 *.md
 !PRODUCT.md
@@ -22,6 +24,18 @@ coverage/
 !SHIP_NOTES.md
 !docs/DASHBOARD_GUIDE.md
 !docs/options-distributions.md
+!docs/options-monitoring.md
+!docs/backup-retention.md
+artifacts/restore-drill/
+artifacts/api-acceptance/
+!test/apiAcceptance.test.ts
+!test/optionsMetrics.test.ts
+!test/overlay.test.ts
+!dashboard/test/densityPrimitive.test.ts
+!dashboard/test/terminalProxy.test.ts
+**/.next-terminal/
+!docs/terminal-reference.md
+!docs/api-acceptance.md
 .claude
 
 # Kamal — never commit secrets

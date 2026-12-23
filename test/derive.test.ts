@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deriveChains } from '../src/options/derive.js';
 import { fitOptionsDistribution, optionsCallPrice } from '../src/options/distribution.js';
+import type { AdapterOmission } from '../src/options/adapterDiagnostics.js';
 
 const expiry = Math.floor((Date.now() + 30 * 86_400_000) / 1000);
 const meta = (name = 'BTC-call', expires = expiry) => ({ instrument_name: name, instrument_type: 'option', is_active: true,
@@ -31,6 +32,12 @@ test('Derive paginates metadata and preserves premium units, discount, expiry an
   assert.equal(chain?.settlementReference, 'derive:BTC-USD:twap-30m:USDC:universe-1');
   assert.equal(chain?.quotes.length, 2);
   assert.deepEqual(chain?.quotes[0], { instrument: 'BTC-call', strike: 100, type: 'call', bid: 9, ask: 10, observedAt: q.t });
+  assert.equal(chain?.spotReference?.source, 'derive');
+  assert.equal(chain?.spotReference?.reference, 'BTC-USD');
+  assert.equal(chain?.spotReference?.field, 'I');
+  assert.equal(chain?.spotReference?.instrument, 'BTC-call');
+  assert.equal(chain?.spotReference?.timestamp_basis, 'provider_snapshot');
+  assert.equal(chain?.spotReference?.observed_at, new Date(q.t).toISOString());
 });
 
 test('Derive excludes unsupported assets/contracts, empty books and settlement-window expiries', async () => {
@@ -85,8 +92,30 @@ test('Derive retains healthy expiries when another expiry fails', async () => {
     if (JSON.parse(String(init?.body)).expiry_date === failedDate) return new Response('offline', { status: 503 });
     return respond({ tickers: { 'BTC-call': quote() } });
   };
-  assert.equal((await deriveChains('BTC', 'https://example.test', fetcher)).length, 1);
+  const omissions: AdapterOmission[] = [];
+  assert.equal((await deriveChains('BTC', 'https://example.test', fetcher, omissions)).length, 1);
+  assert.equal(omissions.length, 1);
+  assert.equal(omissions[0]!.expiresAt, second * 1000);
+  assert.equal(omissions[0]!.reason, 'expiry_feed_unavailable');
+  assert.equal(omissions[0]!.diagnostics.instruments, 1);
   const allFailed: typeof fetch = async (url) => String(url).endsWith('get_all_instruments')
     ? respond({ instruments: [meta()], pagination: { num_pages: 1 } }) : new Response('offline', { status: 503 });
-  await assert.rejects(deriveChains('BTC', 'https://example.test', allFailed), /503/);
+  const failed: AdapterOmission[] = [];
+  await assert.rejects(deriveChains('BTC', 'https://example.test', allFailed, failed), /503/);
+  assert.equal(failed[0]!.expiresAt, expiry * 1000);
+  assert.equal(failed[0]!.status, 'unavailable');
+});
+
+test('Derive distinguishes settlement exclusions and empty books without inventing observations', async () => {
+  const near = Math.floor(Date.now() / 1000) + 900;
+  const omissions: AdapterOmission[] = [];
+  const fetcher: typeof fetch = async (url) => respond(String(url).endsWith('get_all_instruments')
+    ? { instruments: [meta('near', near), meta('empty'), meta('empty-put')], pagination: { num_pages: 1 } }
+    : { tickers: {} });
+  assert.deepEqual(await deriveChains('BTC', 'https://example.test', fetcher, omissions), []);
+  assert.equal(omissions.length, 2);
+  assert.equal(omissions.find((o) => o.expiresAt === near * 1000)?.reason, 'settlement_window');
+  const empty = omissions.find((o) => o.expiresAt === expiry * 1000)!;
+  assert.equal(empty.reason, 'no_usable_quotes');
+  assert.equal(empty.diagnostics.instruments, 2);
 });

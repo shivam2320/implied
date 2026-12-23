@@ -9,6 +9,11 @@ const nextConfig = {
   // Isolate verification builds from a running development server's cache.
   distDir: process.env.IMPLIED_NEXT_DIST_DIR || '.next',
   reactStrictMode: true,
+  // Shared probability code uses NodeNext .js specifiers for its TypeScript sources.
+  webpack(config) {
+    config.resolve.extensionAlias = { ...config.resolve.extensionAlias, '.js': ['.ts', '.tsx', '.js'] };
+    return config;
+  },
   // Proxy API + websocket to the Implied backend so the browser talks same-origin
   // (no CORS). Point API_ORIGIN at the deployed backend in production.
   async rewrites() {

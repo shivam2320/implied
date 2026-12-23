@@ -1,3 +1,5 @@
+import type { SpotReference } from './referencePrice.js';
+
 export type OptionsSource = 'paradex' | 'derive' | 'deribit' | 'delta-india' | 'delta-global';
 
 /** Premiums are USD per one unit of underlying, regardless of contract size. */
@@ -16,6 +18,7 @@ export interface OptionChain {
   expiresAt: number;
   observedAt: number;
   spot: number;
+  spotReference?: SpotReference | null;
   forward: number | null;
   discountFactor: number;
   settlementReference: string;
@@ -35,6 +38,7 @@ export interface OptionsDistribution {
   method: 'breeden_litzenberger';
   model_version: string;
   spot: number;
+  spot_reference?: SpotReference | null;
   forward: number;
   discount_factor: number;
   distribution: {

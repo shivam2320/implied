@@ -1,5 +1,6 @@
 import { normalCdf, normalSurvivalStable } from '../analytics/sentimentCore/numeric.js';
 import type { DensityComponent, OptionChain, OptionsDistribution, OptionQuote } from './types.js';
+import { assessSpotReference } from './referencePrice.js';
 
 export const OPTIONS_MODEL_VERSION = 'bl-positive-basis-v1';
 const YEAR_MS = 365.25 * 86_400_000;
@@ -94,12 +95,14 @@ export interface OptionsFitDiagnostics {
   distinct_strikes: number;
   quote_rejections: Record<string, number>;
   oldest_quote_at: string | null;
+  spot_reference_flags?: string[];
   rmse_usd?: number;
   spread_normalized_rmse?: number;
 }
 export interface OptionsFitResult {
   fit: OptionsDistribution | null;
-  reason: 'invalid_chain' | 'no_usable_quotes' | 'invalid_forward' | 'insufficient_strike_coverage' | 'poor_fit' | null;
+  reason: 'invalid_chain' | 'no_usable_quotes' | 'invalid_forward' | 'insufficient_strike_coverage' | 'poor_fit' |
+    'invalid_spot_reference' | 'future_spot_reference' | 'stale_spot_reference' | null;
   diagnostics: OptionsFitDiagnostics;
 }
 
@@ -112,6 +115,10 @@ export function evaluateOptionsDistribution(chain: OptionChain): OptionsFitResul
   const tau = (chain.expiresAt - chain.observedAt) / YEAR_MS;
   if (!(spot > 0 && Number.isFinite(spot) && discount > 0 && discount <= 1.5 && tau > 0 && tau <= 3) ||
       !Number.isFinite(new Date(chain.observedAt).getTime()) || !Number.isFinite(new Date(chain.expiresAt).getTime())) return reject('invalid_chain');
+  const spotReference = assessSpotReference(chain.spotReference, chain.source, chain.asset, chain.observedAt, chain.observedAt, MAX_QUOTE_AGE_MS);
+  diagnostics.spot_reference_flags = spotReference.flags;
+  if (!spotReference.usable) return reject(spotReference.flags.includes('invalid_spot_reference') ? 'invalid_spot_reference' :
+    spotReference.flags.includes('future_spot_reference') ? 'future_spot_reference' : 'stale_spot_reference');
   const clean = chain.quotes.filter((q) => {
     const reason = quoteRejection(q, chain);
     if (reason) diagnostics.quote_rejections[reason] = (diagnostics.quote_rejections[reason] ?? 0) + 1;
@@ -185,6 +192,7 @@ export function evaluateOptionsDistribution(chain: OptionChain): OptionsFitResul
     observed_at: new Date(chain.observedAt).toISOString(), expires_at: new Date(chain.expiresAt).toISOString(),
     settlement_reference: chain.settlementReference, measure: 'risk_neutral', method: 'breeden_litzenberger',
     model_version: OPTIONS_MODEL_VERSION, spot, forward, discount_factor: discount,
+    spot_reference: spotReference.reference,
     distribution: optionsDistributionSummary(components, spot),
     quality: {
       quote_count: quotes.length, strike_count: strikes.length, rejected_quotes: chain.quotes.length - clean.length,

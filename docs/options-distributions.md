@@ -85,9 +85,28 @@ or a substitute for current freshness checks.
 Each row contains a cycle ID, source/asset, scope, model, optional exact expiry
 and settlement identity, chain observation time, cycle start, database recording
 time, outcome, reason and numerical diagnostics. Source rows summarize the venue
-request; expiry rows describe the returned chains. A feed failure has no invented
-expiry. An adapter returning no chains is explicitly `empty`/`no_chains`; the
-collector cannot infer why an adapter omitted an expiry before returning it.
+request; expiry rows describe returned chains and supported expiries omitted by
+the adapters. Whole-feed failures have no invented expiry. An adapter returning
+neither chains nor known omissions is explicitly `empty`/`no_chains`.
+
+Adapter omissions are grouped by exact expiry and settlement reference, with
+`diagnostics.stage: "adapter"` and a count of supported metadata instruments:
+
+- `settlement_window`: Derive/Paradex exclude the final 30-minute settlement TWAP.
+- `no_usable_quotes`: a supported, unexpired series has no chain after adapter
+  filtering, including missing or malformed ticker data.
+- `expiry_feed_unavailable`: Derive's per-expiry request failed; healthy expiries
+  still proceed. Evidence is retained even when every expiry request fails.
+
+Omitted rows have no invented market observation time. Source summaries include
+`omitted_expiries`; healthy fits plus omissions produce `partial`, while omissions
+without fits produce `rejected` (or `unavailable` when the venue request fails).
+The source reason `one_or_more_expiries_omitted` identifies adapter exclusions.
+A returned chain receives fitter diagnostics rather than a duplicate omission.
+Unsupported/malformed contract metadata cannot establish an expiry; missing
+individual quotes within a returned chain are not a complete quote-level audit.
+Shared feed outages remain source-level failures, except Derive's explicit
+per-expiry requests. Metadata caches retain their existing refresh intervals.
 
 - Outcomes: `accepted`, `partial`, `rejected`, `empty`, `unavailable`, `error`.
 - Reasons include `feed_unavailable`, `unsupported_asset`, `no_usable_quotes`,
@@ -110,10 +129,60 @@ collector cannot infer why an adapter omitted an expiry before returning it.
 The audit starts with the first post-migration collection cycle; there is no
 invented backfill. Rows are appended and currently retained without automatic
 pruning; monitor storage growth and establish retention before expanding coverage.
+See the [retention and restore runbook](backup-retention.md) and `pnpm test:restore`
+for the isolated synthetic recovery drill.
 No customer-facing history is deleted by this migration.
 
-Separate reference-price timestamps and hosted operational acceptance remain
+`GET /v1/assets/:asset/options-monitoring` summarizes freshness, collection
+outcomes and shared queue state. See the [monitoring runbook](options-monitoring.md).
+Hosted alert wiring, approved retention targets and hosted restore acceptance remain
 phase 2 work in the [roadmap](ROADMAP.md).
+
+## Reference-price provenance
+
+New adapter-produced options fits persist `spot_reference` alongside `spot` in
+the existing JSON payload. Latest distributions, historical distribution reads,
+and threshold-probability responses expose this additive field:
+
+| Field | Meaning |
+| --- | --- |
+| `source` | The options venue supplying the reference price |
+| `reference` | Index/reference identifier returned or selected by the adapter |
+| `field` | Provider field used for `spot`: `index_price`, `spot_price`, `I`, or `underlying_price` |
+| `instrument` | The ticker/summary instrument supplying that value, or null for a direct index request |
+| `observed_at` | Provider snapshot time, or null when unavailable |
+| `received_at` | Local time the corresponding response was received/decoded |
+| `timestamp_basis` | `provider_snapshot` or `receipt_only` |
+
+Deribit `get_index_price` supplies an index value without a price-observation
+timestamp. Its reference therefore uses `receipt_only`, `observed_at: null`, and
+the index response's own receipt time, not the later options-chain assembly time
+or a book/server-envelope timestamp. Instruments using a different index are
+excluded from that chain.
+
+Delta uses the selected ticker's `spot_price` and normalized ticker timestamp;
+Derive uses `I` and `t`; Paradex uses `underlying_price` and `created_at`. These
+times identify provider snapshots, not independently verified index-tick update
+times. The metadata stays attached to the same ticker that supplied `spot`, even
+if other quotes in the chain have newer timestamps.
+
+The shared fitter/read validator rejects inconsistent source/field/basis metadata,
+future reference timestamps, and references already older than three minutes
+when the fit was observed. An initially valid reference can age into
+`stale_spot_reference` plus `stale` at a later read cutoff while remaining
+queryable for historical research. Collection rejection diagnostics distinguish
+`invalid_spot_reference`, `future_spot_reference` and `stale_spot_reference`.
+
+Older options rows missing this field return `spot_reference: null` with
+`spot_reference_unknown` and `spot_freshness_unverified`; they are not rewritten
+or assigned an inferred timestamp. Receipt-only references also carry
+`spot_freshness_unverified`: recent receipt alone cannot establish the provider's
+price-observation age. These uncertainty flags do not by themselves invalidate
+an otherwise usable fit; clients must inspect them alongside availability.
+
+This field describes options provenance; prediction-market intelligence returns
+null here and retains its existing provenance in its own input audit. No database
+migration or historical backfill is required for this addition.
 
 ## Method
 

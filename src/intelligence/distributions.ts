@@ -7,6 +7,7 @@ import type { OptionsDistribution } from '../options/types.js';
 import { AppError } from '../lib/errors.js';
 import { mixtureParams, predictionDiagnostics, stored } from './validation.js';
 import { validateOptionsSnapshot } from '../options/validation.js';
+import type { SpotReference } from '../options/referencePrice.js';
 
 export interface DistributionRecord {
   schema_version: '1';
@@ -22,6 +23,7 @@ export interface DistributionRecord {
   measure: 'risk_neutral' | 'prediction_market_implied';
   method: string;
   spot: number;
+  spot_reference?: SpotReference | null;
   forward: number | null;
   discount_factor: number | null;
   assumptions: string[];
@@ -44,6 +46,7 @@ export function fromOptions(row: OptionsDistributionSnapshot, asOf: Date): Distr
   return { ...base(row), source: row.source, settlement_reference: row.settlementReference,
     event_type: 'terminal', measure: 'risk_neutral',
     method: fit.method, spot: fit.spot, forward: fit.forward, discount_factor: fit.discount_factor,
+    spot_reference: fit.spot_reference,
     assumptions: fit.assumptions,
     distribution: { family: 'positive_lognormal_basis', components: fit.distribution.components },
     inputs: fit.inputs, quality,
@@ -78,7 +81,7 @@ export function fromPredictionMarket(row: ImpliedDistributionSnapshot, asOf: Dat
   if (row.expiresAt && row.expiresAt <= asOf) flags.push('expired');
   return { ...base(row), source: 'polymarket', settlement_reference: null,
     event_type: terminal ? 'terminal' : 'mixed_or_unknown', measure: 'prediction_market_implied',
-    method: 'stored_ladder_fit', spot: row.spot, forward: null, discount_factor: null,
+    method: 'stored_ladder_fit', spot: row.spot, spot_reference: null, forward: null, discount_factor: null,
     assumptions: ['Fitted prediction-market-implied measure, not a physical probability.',
       'No verified complete settlement identity is stored; cross-source comparison is unavailable.',
       'Probabilities describe the stored fitted curve, including its model assumptions and adjustments.'],
@@ -102,6 +105,7 @@ export function probability(record: DistributionRecord, threshold: number, opera
   return { distribution_id: record.id, model_version: record.model_version, source: record.source,
     observed_at: record.observed_at, recorded_at: record.recorded_at, expires_at: record.expires_at,
     settlement_reference: record.settlement_reference, event_type: record.event_type, measure: record.measure,
+    spot_reference: record.spot_reference ?? null,
     threshold, operator, probability: Math.max(0, Math.min(1, value)), quality_flags: flags, uncertainty: record.uncertainty };
 }
 

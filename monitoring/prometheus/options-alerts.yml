@@ -1,0 +1,52 @@
+groups:
+  - name: implied-phase2
+    rules:
+      - alert: ImpliedApiScrapeUnavailable
+        expr: up{job="implied-app"} == 0 or absent(up{job="implied-app"})
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Implied API metrics are unavailable
+      - alert: ImpliedOptionsTelemetryUnavailable
+        expr: implied_options_monitoring_up == 0 or (up{job="implied-app"} == 1 unless on(instance) implied_options_monitoring_up)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Options telemetry cannot read its dependencies
+      - alert: ImpliedOptionsCollectionOverdue
+        expr: (implied_options_collection_overdue == 1) and on(asset, instance) (implied_options_collection_enabled == 1)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Options source collection is overdue or has never been recorded
+      - alert: ImpliedOptionsCollectionFailed
+        expr: (implied_options_collection_failed == 1) and on(asset, instance) (implied_options_collection_enabled == 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Options source collection is persistently failing
+      - alert: ImpliedOptionsNoFreshSeries
+        expr: (implied_options_fresh_series == 0) and on(asset, instance) (implied_options_collection_enabled == 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Options source has no fresh usable series
+      - alert: ImpliedOptionsQueueStalled
+        expr: (implied_options_queue_waiting_age_seconds > 300 or implied_options_queue_active_seconds > 300 or implied_options_queue_paused == 1) and on(instance) (max by(instance) (implied_options_collection_enabled) == 1)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Options queue remains paused or stalled
+      - alert: ImpliedApiHighErrorRate
+        expr: sum by(instance) (rate(http_request_duration_seconds_count{job="implied-app",status_code=~"5.."}[5m])) / sum by(instance) (rate(http_request_duration_seconds_count{job="implied-app"}[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than five percent of API responses are server errors
