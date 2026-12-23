@@ -1,0 +1,4 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "pnpm --dir .. install --frozen-lockfile && pnpm install --frozen-lockfile && pnpm --dir .. exec prisma generate"
+}
