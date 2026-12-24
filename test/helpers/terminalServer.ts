@@ -1,4 +1,4 @@
-/** Explicit loopback-only synthetic fixture for visual verification of /terminal. */
+/** Loopback-only synthetic contract fixture; not a replacement dashboard backend. */
 import { createServer } from 'node:http';
 import type { OptionsDistributionSnapshot, Prisma } from '@prisma/client';
 import { optionsFixture } from './optionsFixture.js';

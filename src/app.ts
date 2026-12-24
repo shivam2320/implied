@@ -34,6 +34,7 @@ import { insightsRoutes } from './modules/insights/insights.routes.js';
 import { holdersRoutes } from './modules/holders/holders.routes.js';
 import { optionsRoutes } from './options/options.routes.js';
 import { monitorRoutes } from './intelligence/monitors.js';
+import { researchRoutes } from './intelligence/research.routes.js';
 import { intelligenceRoutes } from './intelligence/routes.js';
 
 /**
@@ -141,6 +142,7 @@ export async function buildApp() {
       await v1.register(optionsRoutes);
       await v1.register(intelligenceRoutes);
       await v1.register(monitorRoutes);
+      await v1.register(researchRoutes);
     },
     { prefix: '/v1' },
   );

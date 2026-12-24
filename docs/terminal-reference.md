@@ -1,9 +1,10 @@
-# Local terminal reference
+# Dashboard density overlay
 
-Open `/terminal` on the dashboard to select a BTC/Deribit exact expiry/model.
-The page overlays a horizontal density profile on the existing Lightweight
-Charts candle price axis. This is a local reference integration, not partner
-acceptance or a trading execution interface.
+Open `/dashboard`, choose Probability explorer and Deribit, then select the
+settlement and saved observation. Its existing selection supplies the snapshot,
+model and cutoff to the shared candle chart. The Trade view also uses this chart
+and its selected Deribit snapshot. There is no separate `/terminal` page.
+This is a local reference integration, not external partner acceptance.
 
 ## Run with a local backend
 
@@ -22,27 +23,22 @@ The proxy is intended for a private local reference environment; a customer
 terminal needs its own authenticated backend/session and entitlements before
 exposing this proxy publicly.
 
-No snapshot is invented when a venue or database is unavailable. Series discovery
-shows the API's first bounded page of 50 exact expiry/model pairs. Refresh reloads
-the selected series; it does not silently change expiry/model.
+No snapshot is invented when a venue or database is unavailable. The overlay
+fetches the exact selected snapshot ID and checks its expiry and model; it has
+no independent series picker. Dashboard refresh reloads the selected data.
 
-### Synthetic visual fixture
+### Test fixtures
 
-For a reproducible local demonstration without collecting live data:
+The loopback-only contract fixture remains available for isolated testing:
 
 ```sh
-# Terminal 1: loopback-only test fixture
 pnpm exec tsx test/helpers/terminalServer.ts
-
-# Terminal 2: reference dashboard
-IMPLIED_TERMINAL_API_URL=http://127.0.0.1:4109 \
-IMPLIED_TERMINAL_API_KEY=terminal-fixture-key \
-pnpm --dir dashboard dev
 ```
 
-Choose `synthetic-fresh`, `synthetic-stale` or `synthetic-expired`. The fixture
-uses synthetic option quotes and synthetic candles; the page labels them
-explicitly. The fixture key is test-only and has no production privileges.
+It exposes synthetic fresh/stale/expired snapshots and candles for contract
+tests, not a replacement backend for the dashboard. The fixture key is test-only
+and has no production privileges. Numerical and rendering tests use fixtures;
+the normal dashboard reads actual collected snapshots.
 
 ## Contract
 
@@ -77,13 +73,15 @@ not-yet-recorded snapshots return 404.
   Neither viewport cropping nor log mode renormalizes probability.
 - The displayed-mass readout is the probability within the intersection of
   the visible price range and supplied domain. Off-screen tails remain omitted.
-- Inputs or alternating chart clicks select a lower/upper interval. The band
+- Inputs or alternating chart clicks in the explorer select a lower/upper interval. The band
   shares candle coordinates; probability is evaluated from the saved components,
   with upper-tail subtraction chosen to avoid cancellation near CDF = 1.
 - Dashed 5%, median and 95% levels share the price axis.
 - Expiry/model changes and fetch failures clear superseded overlays. Stale,
   expired or unusable fits are withheld from the live reference chart; metadata
   remains visible. `valid_until` also expires a displayed fit without a new fetch.
+  Historical research curves remain available in their existing panel, but
+  expired/stale observations do not become live candle overlays.
 
 Candles are Deribit perpetual context, not a forecast trajectory or the selected
 option's settlement path. Probabilities outside supported quoted strikes are

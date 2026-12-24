@@ -31,10 +31,13 @@ artifacts/api-acceptance/
 !test/apiAcceptance.test.ts
 !test/optionsMetrics.test.ts
 !test/overlay.test.ts
+!test/research.test.ts
+!docs/research-findings.md
 !dashboard/test/densityPrimitive.test.ts
 !dashboard/test/terminalProxy.test.ts
 **/.next-terminal/
 !docs/terminal-reference.md
+!docs/positioning-review-2026-12-25.md
 !docs/api-acceptance.md
 .claude
 

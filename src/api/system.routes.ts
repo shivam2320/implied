@@ -42,6 +42,12 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       checks.pilot_schema = false;
     }
     try {
+      await prisma.$queryRaw`SELECT "id", "ownerKeyId", "createdAt", "payload" FROM "ResearchFinding" LIMIT 0`;
+      checks.research_schema = true;
+    } catch {
+      checks.research_schema = false;
+    }
+    try {
       checks.redis = (await redis.ping()) === 'PONG';
     } catch {
       checks.redis = false;

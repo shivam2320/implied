@@ -84,7 +84,7 @@ export default function TradeWorkspace({refreshTick=0}:{refreshTick?:number}) {
     <header className={s.header}><div><h1>Trade BTC</h1><p>Pick your view. Set your risk. See what happens.</p></div><span className={s.previewTag}>Preview · trading requires wallet approval</span></header>
     <div className={s.tradeLayout}>
       <div className={s.chartPair}>
-        <TradingViewPriceChart expiry={expiry||r?.expires_at} low={low||r?.spot||0} high={high} ranged={ranged} active={active} onTarget={changeTarget}/>
+        <TradingViewPriceChart snapshot={!busy&&!error?r??undefined:undefined} asOf={data?.as_of} expiry={expiry||r?.expires_at} low={low||r?.spot||0} high={high} ranged={ranged} active={active} onTarget={changeTarget}/>
         <section className={s.probabilityPanel} aria-labelledby="probability-title">
           <div className={s.chartHeading}><strong id="probability-title">BTC probability curve</strong><span>At expiry</span></div>
           <div className={s.curveControls}>

@@ -68,7 +68,7 @@ from pilot requirements rather than publishing an unmeasured SLA.
 
 ## Phase 3 — One correct terminal integration
 
-Local reference implementation: `/terminal`, with the versioned snapshot overlay
+Local reference implementation: the existing `/dashboard` shared candle chart, with the versioned snapshot overlay
 endpoint, shared probability evaluation, price-axis-aligned density, linear/log
 scales, interval selection, quantile levels, provenance and explicit quality
 states. See [local terminal reference](terminal-reference.md).

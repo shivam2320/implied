@@ -8,6 +8,7 @@ import ProbabilityChanges from './ProbabilityChanges';
 import OptionsBrief from './OptionsBrief';
 import PilotBoard, { PilotMonitorForm } from './PilotBoard';
 import DistributionCurve, { type DistributionQuestion } from './DistributionCurve';
+import SnapshotPriceChart from './SnapshotPriceChart';
 import { componentsOf, evaluateQuestion, fitChanges, historyBlocker, historyOverlay, qualityChanges, questionLabel, quoteChanges, summaryOf } from '@/lib/distributionHistory';
 
 function useResource<T>(url: string | null, revision = 0) {
@@ -173,6 +174,7 @@ function Inspector({ record, at, observations }: { record: DistributionRecord; a
       {important.length > 0 && <Flags flags={important} />}
       <div className={styles.chartLegend}><span>Solid: selected observation</span>{earlier && !blocked && <span>Dashed gold: {utc(earlier.observed_at)}</span>}</div>
       <div className={styles.fullChart}><DistributionCurve v2={null} density={density} densityLabel={`${sourceNames[record.source as Source]} · ${measureLabel(record.measure)}`} overlays={overlays} expiryChoices={[{ id: record.id, expiresAt: record.expires_at!, label: dateLabel(record.expires_at!) }]} selectedExpiry={record.id} onQuestionChange={onQuestion} editorial showDiagnostics={false} /></div>
+      {record.source === 'deribit' && <SnapshotPriceChart record={record} at={at}/>}
       <p className={styles.muted}>Market-implied probabilities, not forecasts. Tails depend on the model; confidence intervals are unavailable.</p>
       {earlier && !blocked && <>
         <HistoricalProbability current={record} earlier={earlier} at={at} earlierAt={earlierAt} question={question} />

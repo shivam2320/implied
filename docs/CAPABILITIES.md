@@ -43,7 +43,7 @@ Existing trading prototype work is preserved; moving it is a deferred decision.
 | Research brief | `src/intelligence/brief.ts`, `dashboard/components/OptionsBrief.tsx` | Descriptive options metrics and historical changes |
 | Access controls | `src/plugins/auth.ts`, `entitlements.ts`, `src/app.ts` | Expiring/revocable keys and rate limits; partner-specific packaging remains future work |
 | Operational surfaces | `src/api/system.routes.ts`, `src/intelligence/service.ts`, `monitoring/` | Process/dependency health differs from usable data readiness; hosted operation unverified |
-| Candle chart / terminal reference | `dashboard/components/TradingViewPriceChart.tsx`, `dashboard/components/TerminalReference.tsx` | Existing chart plus `/terminal` BTC/Deribit price-axis-aligned density reference; versioned contract, linear/log scales and interval probabilities |
+| Candle chart / density overlay | `dashboard/components/TradingViewPriceChart.tsx`, `dashboard/components/ChartDensity.tsx` | Shared dashboard chart with selected BTC/Deribit snapshot density, versioned contract, linear/log scales and interval probabilities |
 | Trading prototype | `TradeWorkspace.tsx`, `DeriveTrade.tsx`, `ParadexTrade.tsx`, `dashboard/lib/*Execution.ts` | Existing work; not the institutional product commitment or evidence of verified execution |
 | Terminal distribution contract / SDK | Roadmap phase 3 / phase 5 | Planned; no external design partner identified |
 
@@ -95,7 +95,7 @@ prototype. Labs are hidden from navigation, not necessarily inaccessible.
 4. New options payloads preserve reference-price provenance; old metadata remains
    unknown and Deribit exposes receipt time rather than an invented observation
    time. The local overlay contract explicitly declares density per USD/BTC.
-5. `/terminal` provides a price-axis-aligned reference overlay; external partner
+5. The existing dashboard provides a price-axis-aligned reference overlay; external partner
    integration acceptance remains outstanding. See [terminal reference](terminal-reference.md).
 6. Partner integration, measured service commitments and hosted backup/restore
    acceptance remain unverified. Synthetic isolated restoration is tested locally.

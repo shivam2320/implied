@@ -319,8 +319,10 @@ between pages. Holder views and cross-asset views each have one canonical page.
 Asset, page and explicit series are encoded in the URL so a dashboard context can be
 reloaded or shared without putting API credentials in the URL.
 
-The local BTC/Deribit terminal reference is available at `/terminal`: aligned
-density, interval probabilities, quantile levels and explicit freshness states.
+The existing `/dashboard` includes BTC/Deribit aligned density, interval
+probabilities, quantile levels and explicit freshness states on its shared candle
+chart. Probability explorer reuses the selected settlement/model/observation;
+the Trade chart reuses its selected snapshot and target controls.
 See [setup and versioned overlay contract](docs/terminal-reference.md).
 
 Model-health contract decisions use independent exact settlements, not every

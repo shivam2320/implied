@@ -1,0 +1,60 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { config } from '../config/index.js';
+import { AppError } from '../lib/errors.js';
+import { response } from './response.schema.js';
+import { researchInput, researchComparison, researchFinding } from './research.schema.js';
+import { researchCompare, saveResearchFinding, getResearchFinding, listResearchFindings } from './research.service.js';
+import { exportResearch } from './research.js';
+
+function owner(request: FastifyRequest) {
+  const id = request.auth?.keyId;
+  if (!id || (!config.auth.disabled && id.startsWith('bootstrap:'))) {
+    throw new AppError(403, 'RESEARCH_ACCESS_REQUIRED', 'Use a dedicated access key for private research findings.');
+  }
+  return id;
+}
+export async function researchRoutes(app: FastifyInstance) {
+  const root = '/intelligence/BTC/research';
+  const routeConfig = { tier: 'PRO' as const, rateLimit: { timeWindow: 60_000, max: 60 } };
+  const params = z.object({ id: z.string().uuid() });
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    if (reply.statusCode === 503) reply.header('Retry-After', '5');
+  });
+  app.post(`${root}/comparisons`, { config: routeConfig, schema: {
+    tags: ['research'], summary: 'Evaluate a fixed BTC outcome at two reporting cutoffs',
+    body: researchInput, response: response(researchComparison),
+  } }, async req => ({ data: await researchCompare(researchInput.parse(req.body)) }));
+  app.post(`${root}/findings`, { config: routeConfig, schema: {
+    tags: ['research'], summary: 'Evaluate and freeze a private research finding (including unavailable results)',
+    body: researchInput, response: { ...response(researchFinding), 201: z.object({ data: researchFinding }) },
+  } }, async (req, reply) => {
+    const data = await saveResearchFinding(owner(req), researchInput.parse(req.body));
+    return reply.code(201).header('Location', `/v1${root}/findings/${data.id}`).send({ data });
+  });
+  const list = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20),
+    offset: z.coerce.number().int().min(0).max(10000).default(0) }).strict();
+  app.get(`${root}/findings`, { config: routeConfig, schema: { tags: ['research'], querystring: list,
+    response: response(z.object({ findings: z.array(z.object({ id: z.string().uuid(), created_at: z.string().datetime() })),
+      next_offset: z.number().int().nullable() })) },
+  }, async req => {
+    const q = list.parse(req.query);
+    return { data: await listResearchFindings(owner(req), q.limit, q.offset) };
+  });
+  app.get(`${root}/findings/:id`, { config: routeConfig, schema: {
+    tags: ['research'], params, response: response(researchFinding),
+  } }, async req => ({ data: await getResearchFinding(owner(req), params.parse(req.params).id) }));
+  const exportQuery = z.object({ format: z.enum(['json', 'csv', 'markdown']).default('json') }).strict();
+  app.get(`${root}/findings/:id/export`, { config: routeConfig, schema: {
+    tags: ['research'], summary: 'Export the original frozen finding; never re-evaluate history',
+    params, querystring: exportQuery,
+  } }, async (req, reply) => {
+    const finding = await getResearchFinding(owner(req), params.parse(req.params).id);
+    const { format } = exportQuery.parse(req.query);
+    const ext = format === 'markdown' ? 'md' : format;
+    return reply.header('Content-Disposition', `attachment; filename="implied-finding-${finding.id}.${ext}"`)
+      .type({ json: 'application/json', csv: 'text/csv; charset=utf-8', markdown: 'text/markdown; charset=utf-8' }[format])
+      .send(exportResearch(finding, format));
+  });
+}
