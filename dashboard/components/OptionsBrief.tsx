@@ -28,8 +28,8 @@ function TermChart({ rows }: { rows: Brief['rows'] }) {
   return <figure className={styles.termChart}><figcaption>ATM volatility by expiry <span>Annualized % · observed times in the table</span></figcaption>
     <svg viewBox="0 0 800 225" role="img" aria-label="ATM implied volatility by days to expiry; exact values are in the following table">
       {[low, (low + high) / 2, high].map((v) => <g key={v}><line x1="90" x2="740" y1={y(v)} y2={y(v)} stroke="#30353b"/><text x="78" y={y(v) + 4} textAnchor="end">{v.toFixed(1)}%</text></g>)}
-      <polyline points={xs.map((v, i) => `${x(v)},${y(ys[i]!)}`).join(' ')} fill="none" stroke="#8be0c9" strokeWidth="2"/>
-      {data.map((r, i) => <circle key={r.id} cx={x(xs[i]!)} cy={y(ys[i]!)} r="4" fill="#8be0c9"><title>{date(r.expires_at)} UTC: {iv(r.metrics?.atm_iv)}</title></circle>)}
+      <polyline points={xs.map((v, i) => `${x(v)},${y(ys[i]!)}`).join(' ')} fill="none" stroke="#a8d8ff" strokeWidth="1.5"/>
+      {data.map((r, i) => <circle key={r.id} cx={x(xs[i]!)} cy={y(ys[i]!)} r="3" fill="#a8d8ff"><title>{date(r.expires_at)} UTC: {iv(r.metrics?.atm_iv)}</title></circle>)}
       {[0, xMax / 2, xMax].map((v) => <text key={v} x={x(v)} y="204" textAnchor="middle">{v.toFixed(1)}d</text>)}
     </svg></figure>;
 }

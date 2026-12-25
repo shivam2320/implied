@@ -3,8 +3,23 @@ import assert from 'node:assert/strict';
 import { researchFixture } from './helpers/researchFixture.js';
 import { assembleResearch, researchRead, checkResearchTimes, exportResearch, verifyFindingArithmetic } from '../src/intelligence/research.js';
 import { researchInput, type ResearchFinding } from '../src/intelligence/research.schema.js';
+import { OPTIONS_SOURCES, OPTIONS_SOURCE_NAMES } from '../src/options/types.js';
 
 const fixture = researchFixture();
+test('all supported options venues retain source provenance and reproduce frozen findings', () => {
+  for (const source of OPTIONS_SOURCES) {
+    const f = researchFixture(`venue-${source}`, Date.now(), source);
+    assert.equal(researchInput.parse(f.input).source, source);
+    const c = assembleResearch(f.input, researchRead(f.input, f.input.reference_cutoff, f.reference), researchRead(f.input, f.input.current_cutoff, f.current));
+    assert.equal(c.status, 'eligible', `${source}: ${c.reasons.join(',')}`);
+    assert.ok(c.note.startsWith(`The ${OPTIONS_SOURCE_NAMES[source]} options-implied`));
+    assert.equal(verifyFindingArithmetic({ id: '00000000-0000-4000-8000-000000000001', created_at: new Date().toISOString(), comparison: c }).probabilities_checked, 2);
+    const wrongSource = source === 'deribit' ? 'derive' : 'deribit';
+    const wrong = researchRead({ ...f.input, source: wrongSource }, f.input.current_cutoff, f.current);
+    assert.deepEqual(wrong.reasons, ['snapshot_identity_mismatch']);
+    assert.equal(wrong.probability, null);
+  }
+});
 function comparison() {
   return assembleResearch(fixture.input, researchRead(fixture.input, fixture.input.reference_cutoff, fixture.reference),
     researchRead(fixture.input, fixture.input.current_cutoff, fixture.current));

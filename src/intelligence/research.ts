@@ -3,6 +3,7 @@ import { AppError } from '../lib/errors.js';
 import { fromOptions, probability } from './distributions.js';
 import { volatilityMetrics, VOLATILITY_METHOD } from '../options/volatility.js';
 import { researchComparison, researchFinding, type ResearchInput, type ResearchReading, type ResearchFinding } from './research.schema.js';
+import { OPTIONS_SOURCE_NAMES } from '../options/types.js';
 
 const BLOCKING_FLAGS = new Set(['stale', 'expired', 'future_quote', 'quote_freshness_unverified',
   'availability_time_unknown', 'unusable_fit', 'spot_reference_unknown', 'future_spot_reference',
@@ -81,7 +82,7 @@ export function assembleResearch(input: ResearchInput, reference: ResearchReadin
     change_pp: change === null ? null : change.toFixed(2),
   };
   const note = eligible ?
-    `The Deribit options-implied probability of BTC settling ${input.operator === 'lte' ? 'at or below' : 'above'} ` +
+    `The ${OPTIONS_SOURCE_NAMES[input.source]} options-implied probability of BTC settling ${input.operator === 'lte' ? 'at or below' : 'above'} ` +
     `$${input.threshold} on ${input.expires_at} changed from ${display.reference_percent}% to ${display.current_percent}% ` +
     `between reporting cutoffs ${input.reference_cutoff} and ${input.current_cutoff} ` +
     `(${change! >= 0 ? '+' : ''}${display.change_pp} percentage points).` :
@@ -99,7 +100,8 @@ export function assembleResearch(input: ResearchInput, reference: ResearchReadin
     limitations: [
       'Options-implied probabilities describe risk-neutral market pricing, not calibrated real-world forecasts or trading opportunities.',
       'Probability changes do not establish their cause. Spot, time remaining and option pricing can all change.',
-      'Deribit reference prices carry receipt-time evidence; the underlying index tick time is not verified.',
+      input.source === 'deribit' ? 'Deribit reference prices carry receipt-time evidence; the underlying index tick time is not verified.' :
+        `${OPTIONS_SOURCE_NAMES[input.source]} reference prices carry provider-snapshot and receipt timestamps; these do not independently verify the underlying index tick time.`,
       'IV values are annualized fractions. Put-minus-call IV and its change are volatility points, not a dollar cost of protection.',
       'Thresholds outside quoted strikes are model extrapolations and are flagged. No calibrated probability confidence interval is available.',
       'Displayed percentages and percentage-point changes are rounded independently to two decimals from unrounded values.',

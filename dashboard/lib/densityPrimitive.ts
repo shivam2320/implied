@@ -46,8 +46,8 @@ export class DensityPrimitive implements ISeriesPrimitive<Time> {
       }
       if (started) {
         ctx.lineTo(right, lastY); ctx.closePath();
-        ctx.fillStyle = 'rgba(71,210,172,.25)'; ctx.fill();
-        ctx.strokeStyle = '#47d2ac'; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = 'rgba(168,216,255,.20)'; ctx.fill();
+        ctx.strokeStyle = '#a8d8ff'; ctx.lineWidth = 1.5; ctx.stroke();
       }
       ctx.restore();
     });

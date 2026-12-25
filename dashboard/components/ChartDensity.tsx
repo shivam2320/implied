@@ -53,7 +53,7 @@ export function useChartDensity(series: ISeriesApi<'Candlestick'> | undefined,
     };
     series.applyOptions({ autoscaleInfoProvider });
     const lines = [plot.quantiles.p05, plot.quantiles.median, plot.quantiles.p95].map((price, i) =>
-      series.createPriceLine({ price, color: '#6b958a', lineWidth: 1, lineStyle: LineStyle.Dashed,
+      series.createPriceLine({ price, color: '#75889a', lineWidth: 1, lineStyle: LineStyle.Dashed,
         axisLabelVisible: true, title: ['5%', '50%', '95%'][i] }));
     return () => {
       series.detachPrimitive(p); primitive.current = undefined;

@@ -4,8 +4,11 @@ import { config } from '../config/index.js';
 import { AppError } from '../lib/errors.js';
 import { response } from './response.schema.js';
 import { researchInput, researchComparison, researchFinding } from './research.schema.js';
-import { researchCompare, saveResearchFinding, getResearchFinding, listResearchFindings } from './research.service.js';
+import { researchCompare, researchOverview, saveResearchFinding, getResearchFinding, listResearchFindings } from './research.service.js';
 import { exportResearch } from './research.js';
+import { buildMarketOverview, overviewInput, overviewResponse } from './overview.js';
+import { explorationInput, historyInput, historyResponse, crossResponse, percentileInput, percentileResponse, eventInput, eventResponse } from './exploration.schema.js';
+import { probabilityHistory, crossVenue, volatilityPercentiles, eventStudy } from './exploration.service.js';
 
 function owner(request: FastifyRequest) {
   const id = request.auth?.keyId;
@@ -18,6 +21,15 @@ export async function researchRoutes(app: FastifyInstance) {
   const root = '/intelligence/BTC/research';
   const routeConfig = { tier: 'PRO' as const, rateLimit: { timeWindow: 60_000, max: 60 } };
   const params = z.object({ id: z.string().uuid() });
+  const explorationConfig = { ...routeConfig, rateLimit: { timeWindow: 60_000, max: 20 } };
+  app.post(`${root}/history`, { config: explorationConfig, schema: { tags: ['research'], body: historyInput, response: response(historyResponse) } },
+    async req => ({ data: await probabilityHistory(historyInput.parse(req.body)) }));
+  app.post(`${root}/cross-venue`, { config: explorationConfig, schema: { tags: ['research'], body: explorationInput, response: response(crossResponse) } },
+    async req => ({ data: await crossVenue(explorationInput.parse(req.body)) }));
+  app.post(`${root}/percentiles`, { config: explorationConfig, schema: { tags: ['research'], body: percentileInput, response: response(percentileResponse) } },
+    async req => ({ data: await volatilityPercentiles(percentileInput.parse(req.body)) }));
+  app.post(`${root}/events`, { config: explorationConfig, schema: { tags: ['research'], body: eventInput, response: response(eventResponse) } },
+    async req => ({ data: await eventStudy(eventInput.parse(req.body)) }));
   app.addHook('onSend', async (_req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
     if (reply.statusCode === 503) reply.header('Retry-After', '5');
@@ -26,6 +38,16 @@ export async function researchRoutes(app: FastifyInstance) {
     tags: ['research'], summary: 'Evaluate a fixed BTC outcome at two reporting cutoffs',
     body: researchInput, response: response(researchComparison),
   } }, async req => ({ data: await researchCompare(researchInput.parse(req.body)) }));
+  app.post(`${root}/overview`, { config: routeConfig, schema: {
+    tags: ['research'], summary: 'Matched distributions, fixed-level probability movers and a descriptive market brief',
+    body: overviewInput, response: response(overviewResponse),
+  } }, async req => {
+    const input = overviewInput.parse(req.body);
+    // The initial threshold only exercises the shared reporting policy; outputs are
+    // re-evaluated at the monitored levels using this exact snapshot pair.
+    const { comparison, alternative } = await researchOverview({ ...input, threshold: 100000, operator: 'lte' });
+    return { data: { ...buildMarketOverview(comparison), alternative } };
+  });
   app.post(`${root}/findings`, { config: routeConfig, schema: {
     tags: ['research'], summary: 'Evaluate and freeze a private research finding (including unavailable results)',
     body: researchInput, response: { ...response(researchFinding), 201: z.object({ data: researchFinding }) },

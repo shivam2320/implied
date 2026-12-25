@@ -357,11 +357,10 @@ export default function Dashboard() {
   return (
     <>
       {navOpen ? <button className="nav-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} /> : null}
-      <nav className={'sidebar editorial-nav' + (navOpen ? ' open' : '')} aria-label="Analytics navigation">
+      <nav className={'sidebar research-nav' + (navOpen ? ' open' : '')} aria-label="Analytics navigation">
         <div className="side-brand"><span className="brand-word">IMPLIED<span>.</span></span></div>
-        <div className="side-product">Market-implied intelligence.</div>
-        <div className="nav-group"><div className={'navitem-row' + (view === 'trade' ? ' active' : '')}><button className="navitem navitem-main" onClick={() => pickView('trade')} aria-current={view === 'trade' ? 'page' : undefined}>Trade</button></div></div>
-        <div className="nav-group"><div className={'navitem-row' + (view === 'intelligence' ? ' active' : '')}><button className="navitem navitem-main" onClick={() => pickView('intelligence')} aria-current={view === 'intelligence' ? 'page' : undefined}>Probability intelligence</button></div></div>
+        <div className="side-product">Bitcoin risk, repriced.</div>
+        <div className="nav-group"><div className={'navitem-row' + (view === 'intelligence' ? ' active' : '')}><button className="navitem navitem-main" onClick={() => pickView('intelligence')} aria-current={view === 'intelligence' ? 'page' : undefined}>Research workspace</button></div></div>
         <div className="nav-group">
           <div className="side-group-label">Prediction Markets</div>
           {NAV.map((item) => <div className="nav-entry" key={item.v}>
@@ -388,12 +387,13 @@ export default function Dashboard() {
         </div>
         {/* Labs are intentionally hidden until the experimental pages are ready for the public dashboard. */}
         <div className="side-foot">
+          <details><summary className="side-contract">Shape prototype</summary><button className="navitem" onClick={() => pickView('trade')}>Open trading prototype</button></details>
           <div className="side-contract">Measurements only<br />No trade recommendations</div>
         </div>
       </nav>
 
       <div className="content">
-        <header className="topbar editorial-nav">
+        <header className="topbar research-nav">
           <button className="mobile-nav" onClick={() => setNavOpen(true)} aria-label="Open navigation">☰</button>
           <div className="asset-tabs" aria-label="Asset selector">
             {ASSETS.map((a) => (
@@ -407,7 +407,7 @@ export default function Dashboard() {
           <button className="refresh-button" onClick={() => setRefreshTick((value) => value + 1)} aria-label="Refresh measurements">↻ <span>Refresh</span></button>
         </header>
 
-        {view !== 'intelligence' && view !== 'trade' && marketSection === 'prediction' ? <div className="context-bar editorial-nav">
+        {view !== 'intelligence' && view !== 'trade' && marketSection === 'prediction' ? <div className="context-bar research-nav">
           <label className="context-series">
             <span>Prediction-market settlement</span>
             <select value={selectedSeries} onChange={(e) => pickSeries(e.target.value)} disabled={!exactSeries.length}>
@@ -425,7 +425,7 @@ export default function Dashboard() {
         {view !== 'intelligence' && view !== 'trade' && marketSection === 'prediction' && loading && !ad.dashboardBundle ? <div className="system-banner loading" role="status"><div><strong>Loading measurements</strong><span>Connecting to the canonical dashboard API…</span></div></div> : null}
         {view !== 'intelligence' && view !== 'trade' && marketSection === 'prediction' && ad.dashboardBundle?.availability?.status === 'unavailable' ? <div className="system-banner" role="status"><div><strong>Live prediction-market data unavailable</strong><span>{ad.dashboardBundle.availability.message}</span></div></div> : null}
 
-        <main className={`overview-theme${view === 'trade' ? ' trade-main' : ''}`}>
+        <main className={`research-main${view === 'trade' ? ' trade-main' : ''}`}>
           {view === 'trade' ? <TradeWorkspace refreshTick={refreshTick} /> : view === 'intelligence' ? <IntelligenceWorkspace refreshTick={refreshTick} /> : <>
           <div className="page-heading">
             <div><div className="page-kicker">{asset} · {marketSection === 'options' ? 'Options' : 'Prediction Markets'}</div><h1>{activeSubsection?.label || page.title}</h1><p>{marketSection === 'options' ? 'Explore options-implied distributions, price ranges and tails from Deribit and Delta Exchange.' : page.description}</p></div>

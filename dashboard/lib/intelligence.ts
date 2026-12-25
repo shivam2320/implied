@@ -29,6 +29,7 @@ export function errorMessage(error: unknown): string {
   if (e.status === 401) return 'API key not accepted. Update the dashboard API key, then retry.';
   if (e.status === 429) return 'Request limit reached. Wait a minute, then retry.';
   if (e.status === 503) return 'Distribution storage is unavailable. Retry shortly.';
+  if (e.status != null && e.status >= 500) return 'Research service is unavailable. Check the API connection, then retry.';
   const reasons = e.details?.reasons?.map((s) => ({ expiry_mismatch: 'Expiries differ', settlement_mismatch_or_unknown: 'Settlement references differ or are unverified', observation_time_mismatch: 'Observations are more than 60 seconds apart', nonterminal_contract: 'A contract is not terminal', quality_unavailable: 'A fit is stale or unusable', same_source: 'Choose a different source' } as Record<string, string>)[s] || s).join('; ');
   return reasons || e.message || 'Unable to load measurements. Retry the request.';
 }

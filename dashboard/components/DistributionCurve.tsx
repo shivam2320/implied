@@ -16,7 +16,7 @@ export type ExpiryChoice = { id: string; expiresAt: string; label: string };
 export type DistributionQuestion = { kind: 'above' | 'below' | 'between' | 'outside' | 'percentile'; threshold: number | null; lower: number | null; upper: number | null; valid: boolean };
 type TradeControl = { kind: 'above' | 'below' | 'between' | 'outside'; low: number; high: number; onPrice: (handle: 'target' | 'lower' | 'upper', price: number) => void };
 type Scenario = 'above' | 'below' | 'between' | 'outside' | 'percentile';
-const probeColor = '#ff714f';
+const probeColor = '#a8d8ff';
 const priceValue = (value: string) => value.trim() && Number(value) > 0 && Number(value) <= Number.MAX_SAFE_INTEGER ? Number(value) : null;
 const priceInput = (value: number) => String(Number(value.toFixed(2)));
 type Bucket = { bucket: string; series_id?: string | null; expires_at?: string | null; ts?: string; n_markets?: number; input_provenance?: { source: string; observed_at: string; constraint_count: number; constraints: Array<{ quote_observed_at?: string | null }> }; fit_diagnostics?: { modelFamily?: string; effectiveMarkets: number; weightHhi: number; maxAbsResidual: number; boundaryFlags: string[]; constraintKinds?: Record<string, number> } | null; distribution: Dist & { model_family?: string; model_version?: string } | null; drift: number | null; skew5: number | null; label: string | null; conviction: number };

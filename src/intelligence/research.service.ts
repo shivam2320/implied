@@ -5,10 +5,7 @@ import { databaseRead } from './service.js';
 import { assembleResearch, checkResearchTimes, researchRead } from './research.js';
 import { researchFinding, type ResearchInput } from './research.schema.js';
 
-export async function researchCompare(input: ResearchInput) {
-  checkResearchTimes(input);
-  const readings = await databaseRead(() => prisma.$transaction(async tx => {
-    const read = async (cutoff: string) => {
+export async function readAt(tx: Prisma.TransactionClient, input: ResearchInput, cutoff: string) {
       const at = new Date(cutoff);
       const identity = { asset: 'BTC', source: input.source, expiresAt: new Date(input.expires_at),
         modelVersion: input.model_version, settlementReference: input.settlement_reference };
@@ -26,10 +23,45 @@ export async function researchCompare(input: ResearchInput) {
         id: attempt.id, status: attempt.status, reason: attempt.reason,
         observed_at: attempt.observedAt?.toISOString() ?? null, recorded_at: attempt.recordedAt.toISOString(),
       } : null);
-    };
-    return [await read(input.reference_cutoff), await read(input.current_cutoff)] as const;
+}
+
+export async function researchCompare(input: ResearchInput) {
+  checkResearchTimes(input);
+  const readings = await databaseRead(() => prisma.$transaction(async tx => {
+    return [await readAt(tx, input, input.reference_cutoff), await readAt(tx, input, input.current_cutoff)] as const;
   }, { isolationLevel: 'RepeatableRead', timeout: 15_000 }));
   return assembleResearch(input, readings[0], readings[1]);
+}
+
+/** Offer another reporting time, never substitute evidence at the requested cutoff. */
+export async function researchOverview(input: ResearchInput) {
+  checkResearchTimes(input);
+  return databaseRead(() => prisma.$transaction(async tx => {
+    const reference = await readAt(tx, input, input.reference_cutoff);
+    const current = await readAt(tx, input, input.current_cutoff);
+    const comparison = assembleResearch(input, reference, current);
+    if (reference.status === 'eligible' || current.status !== 'eligible') return { comparison, alternative: null };
+    const target = Date.parse(input.reference_cutoff);
+    const candidates = await tx.optionsDistributionSnapshot.findMany({
+      where: { asset: 'BTC', source: input.source, modelVersion: input.model_version,
+        expiresAt: new Date(input.expires_at), settlementReference: input.settlement_reference,
+        observedAt: { gte: new Date(target - 86400000), lt: new Date(target) },
+        recordedAt: { lt: new Date(target) } },
+      orderBy: [{ observedAt: 'desc' }, { id: 'desc' }], take: 100,
+      select: { observedAt: true, recordedAt: true },
+    });
+    const cutoffs = [...new Set(candidates.filter(row => row.recordedAt).map(row =>
+      Math.max(row.observedAt.getTime(), row.recordedAt!.getTime())))].sort((a, b) => b - a);
+    for (const cutoff of cutoffs) {
+      const request = { ...input, reference_cutoff: new Date(cutoff).toISOString() };
+      const reading = await readAt(tx, request, request.reference_cutoff);
+      if (reading.status === 'eligible') return { comparison, alternative: {
+        reference_cutoff: request.reference_cutoff,
+        elapsed_hours: (Date.parse(input.current_cutoff) - cutoff) / 3600000,
+      } };
+    }
+    return { comparison, alternative: null };
+  }, { isolationLevel: 'RepeatableRead', timeout: 15_000 }));
 }
 
 function packet(row: { id: string; createdAt: Date; payload: unknown }) {

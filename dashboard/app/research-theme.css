@@ -1,0 +1,17 @@
+.research-nav .side-group-label{color:var(--muted);font-size:10px;letter-spacing:0;text-transform:none;font-weight:500}
+.research-nav .side-product,.research-nav .side-contract{color:var(--muted);font-size:11px;letter-spacing:0;text-transform:none}
+.research-nav .side-brand{font-style:normal;letter-spacing:-.7px;padding-bottom:8px}
+.research-nav .navitem{font-family:var(--font-geist-sans),sans-serif;font-weight:500}
+.research-nav.sidebar{width:218px}
+.research-nav.topbar{background:rgba(10,10,10,.96)}
+.research-nav .asset-tab,.research-nav .refresh-button,.research-nav .settings-button{border-radius:8px;font-family:inherit}
+.research-nav .settings-button:hover,.research-nav .settings-button.active{background:#202d37;border-color:#4d6374;color:var(--accent)}
+.research-nav .side-foot summary{cursor:pointer}
+.research-main{background:var(--bg)}
+.research-main .panel,.research-main .overview-snapshot{background:var(--panel);border-radius:10px}
+.research-main .stat{background:var(--panel2);border-radius:8px}
+.research-main .mono,.research-main .stat .v,.research-main .distribution-kpi b{font-family:var(--font-geist-mono),monospace}
+.research-main th{text-transform:none;letter-spacing:0}
+.research-main .page-heading h1{font-size:28px;font-weight:550}
+@media(max-width:900px){.research-nav.sidebar{width:218px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

@@ -1,129 +1,55 @@
+'use client';
 import Link from 'next/link';
-import localFont from 'next/font/local';
-import Arrow from './Arrow';
-import MarketField from './MarketField';
-import PlatformPreview from './PlatformPreview';
-import RepricingModel from './RepricingModel';
-import s from './landing.module.css';
+import { useId, useState } from 'react';
+import { mixtureCdf } from '@/lib/scenario';
+import Icon from '../research/Icon';
+import { useTheme } from '../research/ThemeProvider';
+import s from './ResearchLanding.module.css';
 
-const sans = localFont({ src: [
-  { path: '../../public/fonts/inter-tight-regular.ttf', weight: '400', style: 'normal' },
-  { path: '../../public/fonts/inter-tight-bold.ttf', weight: '700', style: 'normal' },
-], variable: '--landing-sans', display: 'swap' });
-const mono = localFont({ src: '../../public/fonts/ibm-plex-mono.ttf', weight: '400', variable: '--landing-mono', display: 'swap' });
 const contact = 'https://x.com/implied_live';
 const appUrl = process.env.NODE_ENV === 'production' ? 'https://app.implied.live' : '/dashboard';
+function Brand() { return <span className="product-brand">Implied<span className="brand-dot">.</span></span>; }
 
-const metrics = [
-  { name: 'ATM implied vol', value: '52.4', unit: '%', detail: '30D · annualised', points: '0,35 15,33 29,34 44,29 59,31 74,25 89,28 104,21 119,26 134,23 149,18 165,20 180,15', color: '#16cdb6' },
-  { name: '25Δ risk reversal', value: '−3.2', unit: 'vol pts', detail: '30D · call IV − put IV', points: '0,30 15,27 29,29 44,22 59,24 74,20 89,28 104,31 119,28 134,33 149,35 165,31 180,30', color: '#ff4b22' },
-  { name: 'Term spread', value: '+4.6', unit: 'vol pts', detail: '90D ATM IV − 30D ATM IV', points: '0,35 15,32 29,34 44,29 59,29 74,26 89,29 104,24 119,22 134,24 149,19 165,20 180,16', color: '#16cdb6' },
-  { name: 'Downside tail', value: '8.7', unit: '%', detail: '30D · P(return ≤ −15%)', points: '0,31 15,30 29,32 44,25 59,28 74,29 89,33 104,35 119,33 134,28 149,24 165,19 180,17', color: '#ff4b22' },
-];
+function RiskSurface() {
+  const id = useId();
+  return <div className={s.surface} aria-label="Abstract options surface illustration, not market data"><svg viewBox="0 0 900 600" fill="none" aria-hidden="true"><defs><linearGradient id={id} x1="120" y1="520" x2="730" y2="80" gradientUnits="userSpaceOnUse"><stop stopColor="#ff7730" stopOpacity=".03" /><stop offset=".58" stopColor="#ffad6d" stopOpacity=".7" /><stop offset="1" stopColor="#ff7330" stopOpacity=".14" /></linearGradient><radialGradient id={`${id}-glow`}><stop stopColor="#ff914b" stopOpacity=".23" /><stop offset="1" stopColor="#ff914b" stopOpacity="0" /></radialGradient></defs><ellipse cx="540" cy="290" rx="310" ry="220" fill={`url(#${id}-glow)`} />
+    {Array.from({ length: 16 }, (_, i) => <path key={`a${i}`} d={`M${20 + i * 8} ${510 + i * 3} C${200 + i * 4} ${510 + i * 2}, ${285 + i * 8} ${230 + i * 8}, ${420 + i * 9} ${200 + i * 5} S${660 + i * 7} ${410 - i * 4}, ${890 + i * 4} ${70 + i * 12}`} stroke={`url(#${id})`} strokeWidth={i === 8 ? 2 : .8} />)}
+    {Array.from({ length: 14 }, (_, i) => <path key={`b${i}`} d={`M${75 + i * 55} ${540 - i * 13} C${240 + i * 24} ${500 - i * 22},${250 + i * 28} ${335 - i * 18},${410 + i * 34} ${220 - i * 9}`} stroke="#f0c6a5" strokeOpacity=".15" strokeWidth=".65" />)}
+    <path d="M75 530C260 510 310 265 460 237S700 406 890 157" stroke="#ffb57b" strokeWidth="2" />
+    <g transform="translate(460 237)"><circle r="19" stroke="#ff9e59" strokeOpacity=".25" /><circle r="10" stroke="#ff9e59" strokeOpacity=".65" /><circle r="4" fill="#ffac70" /><path d="M0 22v110" stroke="#ffb57b" strokeDasharray="3 5" strokeOpacity=".5" /></g>
+  </svg><div className={s.surfaceCaption}><span><i />Market-implied risk</span><span>Probability / volatility / evidence</span></div></div>;
+}
 
-function Wordmark() { return <span className={s.wordmark}>IMPLIED<span className={s.wordmarkPeriod}>.</span></span>; }
+function OutcomeDemo() {
+  const [threshold, setThreshold] = useState(90), id = useId();
+  const models = [{ mu: Math.log(98), sigma: .22 }, { mu: Math.log(94), sigma: .24 }];
+  const probs = models.map(m => mixtureCdf(threshold, { mu1: m.mu, mu2: m.mu, sigma1: m.sigma, sigma2: m.sigma, lambda: 1 }));
+  const x = (n: number) => 42 + (n - 40) / 120 * 610;
+  const y = (n: number, m: typeof models[0]) => 242 - 8500 * Math.exp(-.5 * ((Math.log(n) - m.mu) / m.sigma) ** 2) / (n * m.sigma * Math.sqrt(2 * Math.PI));
+  const curve = (m: typeof models[0], end = 160) => Array.from({ length: Math.round((end - 40) * 2) + 1 }, (_, i) => { const n = 40 + i / 2; return `${i ? 'L' : 'M'}${x(n).toFixed(3)},${y(n, m).toFixed(3)}`; }).join(' ');
+  return <div className={s.demo}>
+    <header><div><span className={s.demoBadge}>Interactive example</span><h3>Same outcome. Different pricing.</h3></div><span className={s.demoLabel}>Synthetic distributions · not market data</span></header>
+    <div className={s.demoGrid}><div className={s.demoChart}><div className={s.legend}><span><i />Reference</span><span><i />Current</span></div><svg viewBox="0 0 690 280" role="img" aria-label={`Synthetic terminal-price distributions. Probability at or below $${threshold}k: ${(probs[0] * 100).toFixed(1)}% reference and ${(probs[1] * 100).toFixed(1)}% current.`}><defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#ff863c" stopOpacity=".45" /><stop offset="1" stopColor="#ff863c" stopOpacity=".04" /></linearGradient></defs>{[65, 125, 185, 242].map(v => <line key={v} x1="42" x2="652" y1={v} y2={v} stroke="var(--ui-line)" strokeDasharray="3 5" />)}<path d={`${curve(models[1], threshold)}L${x(threshold)},242L42,242Z`} fill={`url(#${id})`} />{models.map((m, i) => <path key={i} d={curve(m)} fill="none" stroke={i ? 'var(--ui-orange)' : 'var(--ui-muted)'} strokeWidth={i ? 2.5 : 1.5} strokeDasharray={i ? undefined : '4 5'} />)}<line x1={x(threshold)} x2={x(threshold)} y1="28" y2="242" stroke="var(--ui-orange)" strokeDasharray="3 5" /><text x={x(threshold)} y="20" textAnchor="middle">${threshold}k</text>{[60, 80, 100, 120, 140, 160].map(n => <text key={n} x={x(n)} y="270" textAnchor="middle">${n}k</text>)}</svg><div className={s.thresholds}><span>BTC at or below</span>{[75, 90, 100].map(n => <button aria-pressed={threshold === n} key={n} onClick={() => setThreshold(n)}>${n}k</button>)}</div></div>
+      <div className={s.demoReading}><span>Probability at settlement</span><div className={s.probabilities}><span>{(probs[0] * 100).toFixed(1)}<small>%</small></span><Icon name="arrow" size={22} /><strong>{(probs[1] * 100).toFixed(1)}<small>%</small></strong></div><div className={s.delta}><span>{((probs[1] - probs[0]) * 100) > 0 ? '+' : ''}{((probs[1] - probs[0]) * 100).toFixed(1)} pp</span><span>Change in pricing</span></div><div className={s.demoEvidence}><Icon name="check" size={15} /><span>Fixed price level</span><Icon name="check" size={15} /><span>Same settlement</span><Icon name="check" size={15} /><span>Inspectable inputs</span></div><p>Options-implied pricing is not a forecast of what will happen.</p></div>
+    </div>
+  </div>;
+}
 
 export default function LandingPage() {
-  return (
-    <div className={`${s.landing} ${sans.variable} ${mono.variable}`}>
-      <a className={s.skipLink} href="#main">Skip to content</a>
-      <header className={s.header}>
-        <Link href="/" className={s.brandLink} aria-label="Implied home"><Wordmark /></Link>
-        <nav className={s.navigation} aria-label="Main navigation">
-          <a href="#perspective">Observations</a><a href="#approach">Approach</a><a href="#platform">Platform</a><a href="#contact">Contact</a>
-        </nav>
-        <Link href={appUrl} className={`${s.button} ${s.orange} ${s.headerButton}`}>Open platform <Arrow /></Link>
-      </header>
-      <main id="main" className={s.main}>
-        <section className={s.hero} aria-labelledby="hero-title">
-          <MarketField />
-          <div className={s.heroCopy}>
-            <h1 id="hero-title">See the odds<br />behind crypto<br />markets.</h1>
-            <p className={s.heroDescription}>Prediction markets and crypto options.<br className={s.desktopBreak} /> One perspective on probability, volatility and risk.</p>
-            <div className={s.heroActions}>
-              <a href={contact} target="_blank" rel="noopener noreferrer" className={`${s.button} ${s.white}`}>Let’s talk markets <Arrow /></a>
-              <Link className={s.quietLink} href={appUrl}>Explore Implied <Arrow /></Link>
-            </div>
-          </div>
-        </section>
-        <section id="perspective" className={s.metricsSection} aria-labelledby="metrics-title">
-          <div className={s.sectionMeta}>
-            <h2 id="metrics-title" className={s.eyebrow}>Market structure, in numbers.</h2>
-            <span className={s.snapshotLabel}>BTC <span>/</span> Example snapshot</span>
-          </div>
-          <div className={s.metrics}>
-            {metrics.map(metric => (
-              <div className={s.metric} key={metric.name}>
-                <h3>{metric.name}</h3>
-                <p className={s.metricValue}>{metric.value}<span className={metric.unit === '%' ? s.percent : s.metricUnit}>{metric.unit}</span></p>
-                <p className={s.metricDetail}>{metric.detail}</p>
-                <svg viewBox="0 0 182 44" preserveAspectRatio="none" aria-hidden="true">
-                  <polyline points={metric.points} stroke={metric.color} strokeOpacity=".55" strokeWidth="1" fill="none" />
-                  <circle cx="180" cy={metric.points.split(' ').at(-1)?.split(',')[1]} r="2.7" fill={metric.color} />
-                </svg>
-              </div>
-            ))}
-          </div>
-          <div className={s.marketChanges} aria-labelledby="changes-title">
-            <div className={s.changesHeading}>
-              <h2 id="changes-title">What changed<br />in the market?</h2>
-              <p>Same market. Same expiry.<br />A different view of risk.</p>
-            </div>
-            <RepricingModel />
-          </div>
-        </section>
-        <section id="approach" className={s.platformSection} aria-labelledby="approach-title">
-          <h2 id="approach-title">From market prices<br />to a market view.</h2>
-          <div className={s.methodGrid}>
-            <div className={s.methodStep}>
-              <h3>Observe <Arrow diagonal={false} /></h3>
-              <div className={s.quoteTable}><span>INPUT</span><span>CONTEXT</span><strong>Market price</strong><span>Bid / ask</span><strong>Probability</strong><span>Threshold / expiry</span><strong>Liquidity</strong><span>Depth / spread</span></div>
-              <p>Read prices with their trading conditions.</p>
-            </div>
-            <div className={s.methodStep}>
-              <h3>Model <Arrow diagonal={false} /></h3>
-              <div className={s.modelSequence}><span>Market observations</span><i /><strong>Implied distribution</strong><i /><span>Probability · Range · Tails</span></div>
-              <p>Make assumptions and uncertainty explicit.</p>
-            </div>
-            <div className={s.methodStep}>
-              <h3>Interpret <Arrow diagonal={false} /></h3>
-              <div className={s.interpretRows}><div><span>LEVEL</span><strong>What is priced in?</strong></div><div><span>ASYMMETRY</span><strong>Where does risk sit?</strong></div><div><span>REPRICING</span><strong>What has changed?</strong></div></div>
-              <p>Compare like-for-like markets and horizons.</p>
-            </div>
-          </div>
-        </section>
-        <section id="platform" className={s.platformSection} aria-labelledby="platform-title">
-          <p className={s.eyebrow}>The platform</p>
-          <h2 id="platform-title">Models, open to inspection.</h2>
-          <div className={s.platformBody}>
-            <div className={s.platformCopy}>
-              <p>Market-implied probabilities,<br />positioning and repricing.</p>
-              <Link href={appUrl} className={s.textLink}>Open platform <Arrow /></Link>
-              <span className={s.sourceNote}>Prediction markets + options · Polymarket, Deribit and Delta Exchange.</span>
-            </div>
-            <PlatformPreview />
-          </div>
-        </section>
-        <section id="focus" className={s.platformSection} aria-labelledby="focus-title">
-          <h2 id="focus-title">Questions we work on.</h2>
-          <div className={s.focusRows}>
-            <div><h3>Probability <span>↔</span> Price</h3><p>How do event probabilities relate to market pricing?</p><span className={s.focusTag}>CROSS-MARKET</span></div>
-            <div><h3>Volatility <span>↔</span> Tails</h3><p>What does headline volatility miss about asymmetric outcomes?</p><span className={s.focusTag}>DISTRIBUTIONS</span></div>
-            <div><h3>Time <span>↔</span> Repricing</h3><p>How do expectations shift across expiries and around events?</p><span className={s.focusTag}>MARKET STRUCTURE</span></div>
-          </div>
-        </section>
-        <section id="contact" className={s.contactSection} aria-labelledby="contact-title">
-          <div>
-            <p className={s.eyebrow}>Let’s compare views.</p>
-            <h2 id="contact-title">Pricing. Volatility.<br />Market structure.</h2>
-          </div>
-          <div className={s.contactCopy}>
-            <a href={contact} target="_blank" rel="noopener noreferrer" className={`${s.button} ${s.orange}`}>Get in touch <Arrow /></a>
-            <a href={contact} target="_blank" rel="noopener noreferrer" className={s.socialHandle}>@implied_live on X</a>
-          </div>
-        </section>
-      </main>
-      <footer className={s.footer}><Link href="/" aria-label="Implied home"><Wordmark /></Link><span>Prediction markets <b>/</b> Options <b>/</b> Probability</span></footer>
-    </div>
-  );
+  const { theme, setTheme } = useTheme();
+  return <div className={`product ${s.landing}`}>
+    <a className="product-skip" href="#landing-main">Skip to content</a>
+    <header className={s.header}><Link href="/" aria-label="Implied home"><Brand /></Link><nav aria-label="Main navigation"><a href="#research">Research</a><a href="#workflow">How it works</a><a href="#contact">Contact</a></nav><div className={s.headerActions}><button className="icon-button" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /></button><Link className="secondary-button" href={appUrl}>Open workspace<Icon name="arrow" size={16} /></Link></div></header>
+    <main id="landing-main" className={s.main}>
+      <section className={s.hero}><div className={s.heroCopy}><div className={s.heroLabel}><span />Market-implied intelligence</div><h1>See risk.<br />Read the shift.<br /><em>Back it up.</em></h1><p>Read how risk is priced in prediction markets and across options exchanges. The evidence behind your next research note.</p><div className={s.heroActions}><Link className="primary-button" href={appUrl}>Explore Implied<Icon name="arrow" size={17} /></Link><a href={contact} target="_blank" rel="noopener noreferrer">Talk research<Icon name="arrow" size={15} /></a></div></div><RiskSurface /><div className={s.heroFoot}><span>Prediction markets</span><span>Options exchanges</span><span>Point-in-time evidence</span></div></section>
+      <section id="research" className={s.research}><div className={s.sectionTitle}><h2>What changed<br />in Bitcoin risk?</h2><p>One price level. One settlement.<br />Compare the market’s pricing, not different questions.</p></div><OutcomeDemo /></section>
+      <section id="workflow" className={s.workflow}><div className={s.sectionTitle}><h2>From observation<br />to publication.</h2><Link className="text-button" href={appUrl}>Inside the workspace<Icon name="arrow" size={17} /></Link></div><div className={s.steps}>
+        <article><span className={s.stepIcon}><Icon name="chart" size={23} /></span><span className={s.stepNumber}>01</span><h3>Compare</h3><p>Hold the outcome fixed. See how its implied probability changed between two report cutoffs.</p><div className={s.stepVisual}><span>Reference</span><Icon name="arrow" size={18} /><span>Current</span></div></article>
+        <article><span className={s.stepIcon}><Icon name="overview" size={23} /></span><span className={s.stepNumber}>02</span><h3>Inspect</h3><p>Put the change beside spot and volatility. Open the timestamps, inputs and quality checks.</p><div className={s.stepVisual}><span>Spot</span><span>Volatility</span><span>Skew</span></div></article>
+        <article><span className={s.stepIcon}><Icon name="file" size={23} /></span><span className={s.stepNumber}>03</span><h3>Publish</h3><p>Save the original finding. Export a note and evidence another analyst can reproduce.</p><div className={s.stepVisual}><span>Note</span><span>CSV</span><span>Evidence JSON</span></div></article>
+      </div></section>
+      <section id="contact" className={s.contact}><div><span className={s.contactLabel}>For your next research note</span><h2>Bring a question.<br />Leave with evidence.</h2><p>Start with a real task from your desk’s workflow.</p></div><a className="primary-button" href={contact} target="_blank" rel="noopener noreferrer">Discuss a research pilot<Icon name="arrow" size={17} /></a><div className={s.contactGlow} aria-hidden="true" /></section>
+    </main>
+    <footer className={s.footer}><Link href="/" aria-label="Implied home"><Brand /></Link><span>Market pricing. Clearly evidenced.</span><small>Market-implied probabilities, not forecasts.</small></footer>
+  </div>;
 }

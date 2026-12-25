@@ -4,6 +4,7 @@ import { fromOptions, fromPredictionMarket } from './distributions.js';
 import { cursorScope, encodeCursor, decodeCursor } from './cursor.js';
 import { config } from '../config/index.js';
 import { logger } from '../lib/logger.js';
+import { OPTIONS_SOURCES } from '../options/types.js';
 
 export async function databaseRead<T>(operation: () => Promise<T>): Promise<T> {
   try { return await operation(); }
@@ -84,7 +85,7 @@ export async function getDistribution(id: string, asOf: string) {
 /** Data readiness is distinct from HTTP liveness: successful jobs can yield no usable fits. */
 export async function sourceStatus() {
   const now = new Date();
-  const sources = ['deribit', `delta-${config.options.deltaVenue}`, 'derive', 'paradex', 'polymarket'];
+  const sources = [...OPTIONS_SOURCES, 'polymarket'];
   const rows = await Promise.all(sources.map(async (source) => {
     if (source !== 'polymarket' && !config.options.enabled) return { source, status: 'disabled', observed_at: null, distribution_id: null, model_version: null, expires_at: null, flags: [] };
     const where = { asset: 'BTC', expiresAt: { gt: now }, observedAt: { lte: now }, recordedAt: { lte: now } };

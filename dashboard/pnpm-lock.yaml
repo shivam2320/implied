@@ -18,6 +18,9 @@ importers:
       ethers:
         specifier: ^6.17.0
         version: 6.17.0
+      geist:
+        specifier: ^1.10.0
+        version: 1.10.0(next@15.5.29(@types/node@20.14.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       lightweight-charts:
         specifier: ^4.2.3
         version: 4.2.3
@@ -302,6 +305,14 @@ packages:
 
   fancy-canvas@2.1.0:
     resolution: {integrity: sha512-nifxXJ95JNLFR2NgRV4/MxVP45G9909wJTEKz5fg/TZS20JJZA6hfgRVh/bC9bwl2zBtBNcYPjiBE4njQHVBwQ==}
+
+  geist@1.10.0:
+    resolution: {integrity: sha512-se//HRh8eqvCv5jtWppNgmtAegg9tDHEfLJJcd7uJTDD0PLNwD3HcLQISGXzksmKGEEqSOK2mAxU3foHLI1fjQ==}
+    peerDependencies:
+      next: '>=13.2.0'
+    peerDependenciesMeta:
+      next:
+        optional: true
 
   lightweight-charts@4.2.3:
     resolution: {integrity: sha512-5kS/2hY3wNYNzhnS8Gb+GAS07DX8GPF2YVDnd2NMC85gJVQ6RLU6YrXNgNJ6eg0AnWPwCnvaGtYmGky3HiLQEw==}
@@ -627,6 +638,10 @@ snapshots:
       - utf-8-validate
 
   fancy-canvas@2.1.0: {}
+
+  geist@1.10.0(next@15.5.29(@types/node@20.14.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)):
+    optionalDependencies:
+      next: 15.5.29(@types/node@20.14.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
   lightweight-charts@4.2.3:
     dependencies:

@@ -330,7 +330,7 @@ test('dashboard navigation has one owner per measurement domain and persistent s
   for (const legacyView of ["view === 'volatility'", "view === 'positioning'", "view === 'smart'", "view === 'assets'", "view === 'divergences'"]) {
     assert.equal(source.includes(legacyView), false, legacyView);
   }
-  for (const context of ['className="context-bar editorial-nav"', '<span>Prediction-market settlement</span>', 'series_options']) {
+  for (const context of ['className="context-bar research-nav"', '<span>Prediction-market settlement</span>', 'series_options']) {
     assert.equal(source.includes(context), true, context);
   }
   for (const removedClutter of ['live updates', '<span>Fit observed</span>', '<span>Model</span>', '<span>Canonical fit</span>', 'Metric provenance']) {

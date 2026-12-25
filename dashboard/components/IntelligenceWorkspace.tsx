@@ -9,6 +9,8 @@ import OptionsBrief from './OptionsBrief';
 import PilotBoard, { PilotMonitorForm } from './PilotBoard';
 import DistributionCurve, { type DistributionQuestion } from './DistributionCurve';
 import SnapshotPriceChart from './SnapshotPriceChart';
+import ResearchDesk from './ResearchDesk';
+import theme from './ResearchTheme.module.css';
 import { componentsOf, evaluateQuestion, fitChanges, historyBlocker, historyOverlay, qualityChanges, questionLabel, quoteChanges, summaryOf } from '@/lib/distributionHistory';
 
 function useResource<T>(url: string | null, revision = 0) {
@@ -44,7 +46,7 @@ export default function IntelligenceWorkspace({ refreshTick = 0 }: { refreshTick
   const [revision, setRevision] = useState(0);
   const status = useResource<Status>('/intelligence/BTC/status', revision + refreshTick);
   const [source, setSource] = useState<Source>('deribit');
-  const [view, setView] = useState<'brief' | 'explorer'>('brief');
+  const [view, setView] = useState<'research' | 'brief' | 'explorer'>('research');
   const [focus, setFocus] = useState<{ expiry: string; model: string }>();
   const [cutoff, setCutoff] = useState('');
   const [draft, setDraft] = useState('');
@@ -62,15 +64,16 @@ export default function IntelligenceWorkspace({ refreshTick = 0 }: { refreshTick
     catch (error) { setTimeError(errorMessage(error)); }
     finally { setLatestBusy(false); }
   };
-  return <div className={styles.workspace}>
-    <header className={styles.heading}><div><h1>BTC options research</h1><p>Volatility, downside pricing and the evidence behind each change.</p></div><button disabled={latestBusy} onClick={() => void latest()}>{latestBusy ? 'Updating…' : 'Update market data'}</button></header>
-    <div className={styles.viewTabs} aria-label="Research view"><button aria-pressed={view === 'brief'} onClick={() => { setView('brief'); if (source === 'polymarket') setSource('deribit'); }}>Research brief</button><button aria-pressed={view === 'explorer'} onClick={() => setView('explorer')}>Probability explorer</button></div>
-    <PilotBoard key={keyRevision} refreshTick={refreshTick} />
-    <div className={styles.marketTabs} aria-label="Market source">{(['deribit', 'derive', 'paradex', 'delta-india', ...(view === 'explorer' ? ['polymarket'] : [])] as Source[]).map((id) => <button key={id} aria-pressed={source === id} onClick={() => { setSource(id); setFocus(undefined); }}>{id === 'polymarket' ? 'Prediction markets' : `${sourceNames[id]} options`}</button>)}<select aria-label="Other market sources" value={source === 'delta-global' ? source : ''} onChange={(e) => setSource(e.target.value as Source)}><option value="" disabled>Other sources</option><option value="delta-global">Delta Global options</option></select></div>
+  return <div className={`${styles.workspace} ${theme.theme}`}>
+    <header className={styles.heading}><div><h1>BTC research workspace</h1><p>Compare risk pricing. Inspect the evidence. Prepare your next note.</p></div><button disabled={latestBusy} onClick={() => void latest()}>{latestBusy ? 'Updating…' : 'Update market data'}</button></header>
+    <div className={styles.viewTabs} aria-label="Research view"><button aria-pressed={view === 'research'} onClick={() => setView('research')}>Research comparisons</button><button aria-pressed={view === 'brief'} onClick={() => { setView('brief'); if (source === 'polymarket') setSource('deribit'); }}>Volatility context</button><button aria-pressed={view === 'explorer'} onClick={() => setView('explorer')}>Probability explorer</button></div>
+    {view === 'research' && <ResearchDesk key={`${keyRevision}:${at}`} at={at} />}
+    {view !== 'research' && <PilotBoard key={keyRevision} refreshTick={refreshTick} />}
+    {view !== 'research' && <div className={styles.marketTabs} aria-label="Market source">{(['deribit', 'derive', 'paradex', 'delta-india', ...(view === 'explorer' ? ['polymarket'] : [])] as Source[]).map((id) => <button key={id} aria-pressed={source === id} onClick={() => { setSource(id); setFocus(undefined); }}>{id === 'polymarket' ? 'Prediction markets' : `${sourceNames[id]} options`}</button>)}<select aria-label="Other market sources" value={source === 'delta-global' ? source : ''} onChange={(e) => setSource(e.target.value as Source)}><option value="" disabled>Other sources</option><option value="delta-global">Delta Global options</option></select></div>}
     {status.error != null && <ErrorNotice error={status.error} retry={() => setRevision((n) => n + 1)} />}
     {timeError && <p role="alert" className={styles.warning}>{timeError}</p>}
     {historical && <p className={styles.warning}>Historical view · data recorded by {dateLabel(at)}. Use “Update market data” to return to the latest view.</p>}
-    {at ? view === 'brief' && source !== 'polymarket' ? <OptionsBrief key={`${source}:${keyRevision}`} source={source} at={at} onInspect={(expiry, model) => { setFocus({ expiry, model }); setView('explorer'); }} /> : <SeriesExplorer key={`${source}:${at}:${keyRevision}:${focus?.expiry}`} source={source} at={at} focus={focus} /> : <p role="status">Loading market observations…</p>}
+    {view !== 'research' && (at ? view === 'brief' && source !== 'polymarket' ? <OptionsBrief key={`${source}:${keyRevision}`} source={source} at={at} onInspect={(expiry, model) => { setFocus({ expiry, model }); setView('explorer'); }} /> : <SeriesExplorer key={`${source}:${at}:${keyRevision}:${focus?.expiry}`} source={source} at={at} focus={focus} /> : <p role="status">Loading market observations…</p>)}
     <details className={styles.secondary}><summary>Look back at an earlier time</summary>
       <form onSubmit={(e) => { e.preventDefault(); const date = new Date(draft); if (!draft || !Number.isFinite(date.getTime()) || date.getTime() > Date.now()) { setTimeError('Choose a valid time in the past.'); return; } setCutoff(date.toISOString()); setHistorical(true); setTimeError(''); }}>
         <label>Available as of <span>(your local time)</span><input type="datetime-local" step="1" value={draft} onChange={(e) => setDraft(e.target.value)} required /></label>
