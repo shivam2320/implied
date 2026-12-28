@@ -12,7 +12,7 @@ const paths = {
   close: 'm6 6 12 12 M6 18 18 6',
   menu: 'M4 6h16 M4 12h16 M4 18h16',
   clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2',
-  refresh: 'M20 7v5h-5 M4 17v-5h5 M6 7a7 7 0 0 1 12-1l2 3 M18 17a7 7 0 0 1-12 1l-2-3',
+  refresh: 'M20 7v5h-5 M20 12a8 8 0 1 0-2.34 5.66',
   check: 'm5 12 4 4L19 6',
   info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 11v6 M12 7v1',
   chevron: 'm9 5 7 7-7 7',

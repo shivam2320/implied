@@ -35,7 +35,9 @@ export async function listSeries(query: { source: HistoryQuery['source']; as_of:
   const at = new Date(query.as_of);
   const args = {
     by: ['expiresAt', 'modelVersion'] as ['expiresAt', 'modelVersion'],
-    where: { asset: 'BTC', expiresAt: query.expires_at ? new Date(query.expires_at) : { not: null }, observedAt: { lte: at }, recordedAt: { lte: at } },
+    where: { asset: 'BTC', expiresAt: query.expires_at ? new Date(query.expires_at) : { not: null },
+      observedAt: { lte: at, ...(config.retention.enabled ? { gte: new Date(Date.now() - config.retention.days * 86400000) } : {}) },
+      recordedAt: { lte: at } },
     _max: { observedAt: true as const }, _count: { _all: true as const },
     orderBy: [{ expiresAt: 'desc' as const }, { modelVersion: 'asc' as const }],
     take: 51, skip: query.offset,
@@ -58,7 +60,10 @@ export async function history(query: HistoryQuery) {
   const after = query.cursor ? decodeCursor(query.cursor, scope) : null;
   if (after && query.offset) throw new AppError(400, 'INVALID_CURSOR', 'Do not combine cursor and offset.');
   const args = { where: { asset: 'BTC', expiresAt: new Date(query.expires_at), modelVersion: query.model_version,
-    observedAt: { lte: asOf, ...(query.from ? { gte: new Date(query.from) } : {}) }, recordedAt: { lte: asOf },
+    observedAt: { lte: asOf, ...(config.retention.enabled || query.from ? {
+      gte: new Date(Math.max(query.from ? Date.parse(query.from) : 0,
+        config.retention.enabled ? Date.now() - config.retention.days * 86400000 : 0)),
+    } : {}) }, recordedAt: { lte: asOf },
     ...(after ? { OR: [{ observedAt: { lt: new Date(after.at) } }, { observedAt: new Date(after.at), id: { lt: after.id } }] } : {}) },
     orderBy: [{ observedAt: 'desc' as const }, { id: 'desc' as const }], take: query.limit + 1, skip: query.offset };
   const rows = query.source === 'polymarket'
@@ -74,7 +79,9 @@ export async function history(query: HistoryQuery) {
 
 export async function getDistribution(id: string, asOf: string) {
   const date = new Date(asOf);
-  const where = { id, asset: 'BTC', observedAt: { lte: date }, recordedAt: { lte: date } };
+  const where = { id, asset: 'BTC', observedAt: { lte: date,
+    ...(config.retention.enabled ? { gte: new Date(Date.now() - config.retention.days * 86400000) } : {}) },
+    recordedAt: { lte: date } };
   const option = await databaseRead(() => prisma.optionsDistributionSnapshot.findFirst({ where }));
   if (option) return fromOptions(option, date);
   const prediction = await databaseRead(() => prisma.impliedDistributionSnapshot.findFirst({ where }));

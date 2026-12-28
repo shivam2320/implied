@@ -61,6 +61,10 @@ class PolymarketGammaSource implements MarketSource {
     const target = Math.min(limit, config.ingestion.marketLimit);
     const byId = new Map<string, RawPolymarketMarket>();
     const now = new Date();
+    if (config.researchOnly) {
+      await this.collectTerminalLadders(byId);
+      return [...byId.values()];
+    }
 
     // 1) Top markets by volume (high-signal: narratives + active long-dated).
     await this.collect(byId, target, {});
@@ -86,6 +90,10 @@ class PolymarketGammaSource implements MarketSource {
       ascending: 'true',
     });
 
+    // Volume-ranked lists and the imminent window are crowded by five-minute
+    // up/down contracts. Discover complete BTC terminal ladders explicitly.
+    await this.collectTerminalLadders(byId);
+
     // 4) Event/macro markets (Fed, recession, ETF, …) that feed the narrative
     //    engine + market regime. These live under non-crypto tags, so fetch each
     //    explicitly, top-by-volume. Capped per tag — small next to the price passes.
@@ -99,6 +107,26 @@ class PolymarketGammaSource implements MarketSource {
   }
 
   /** Paginate one query (with optional extra params) into `into`, de-duped by id. */
+  private async collectTerminalLadders(into: Map<string, RawPolymarketMarket>): Promise<void> {
+    try {
+      for (let page = 1; page <= 3; page++) {
+        const url = new URL('/public-search', config.ingestion.gammaUrl);
+        for (const [key, value] of Object.entries({ q: 'Bitcoin above', events_status: 'active', limit_per_type: '20', page: String(page) })) url.searchParams.set(key, value);
+        const response = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+        if (!response.ok) throw new UpstreamError(`Polymarket terminal discovery responded ${response.status}`);
+        const body = await response.json() as { events?: { markets?: RawPolymarketMarket[] }[]; pagination?: { hasMore?: boolean } };
+        for (const event of body.events ?? []) for (const market of event.markets ?? []) {
+          if (!market.id || market.closed || market.active === false || !/bitcoin|btc/i.test(market.question ?? '')) continue;
+          if (!(Date.parse(market.endDate ?? '') > Date.now())) continue;
+          into.set(String(market.id), market);
+        }
+        if (!body.pagination?.hasMore) break;
+      }
+    } catch (err) {
+      logger.warn({ err, retainedMarkets: into.size }, 'terminal ladder discovery failed; retaining collected markets');
+    }
+  }
+
   private async collect(
     into: Map<string, RawPolymarketMarket>,
     target: number,

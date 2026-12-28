@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { researchInput, researchReading, researchComparison } from './research.schema.js';
+import { OPTIONS_SOURCES } from '../options/types.js';
 
 const time = z.string().datetime({ offset: true });
 export const explorationInput = researchInput.omit({ reference_cutoff: true, current_cutoff: true })
   .extend({ as_of: time }).strict();
+export const optionsExplorationInput = explorationInput.extend({ source: z.enum(OPTIONS_SOURCES) });
 export const historyInput = explorationInput.extend({
-  from: time, interval_minutes: z.union([z.literal(60), z.literal(360), z.literal(1440)]).default(360),
+  from: time, interval_minutes: z.union([z.literal(15), z.literal(60), z.literal(360), z.literal(1440)]).default(360),
 }).strict();
 export const point = z.object({
   cutoff: time, snapshot_id: z.string().nullable(), observed_at: time.nullable(), recorded_at: time.nullable(),
@@ -25,7 +27,7 @@ export const crossResponse = z.object({
     reasons: z.array(z.string()), reading: researchReading.nullable(), difference_pp: z.number().nullable(),
   })),
 });
-export const percentileInput = explorationInput.extend({ lookback_days: z.union([z.literal(30), z.literal(90)]).default(30) }).strict();
+export const percentileInput = optionsExplorationInput.extend({ lookback_days: z.union([z.literal(30), z.literal(90)]).default(30) }).strict();
 const rank = z.object({
   current: z.number().nullable(), percentile: z.number().nullable(), samples: z.number().int(),
   reason: z.string().nullable(),

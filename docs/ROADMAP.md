@@ -7,13 +7,28 @@ gates, not delivery dates. [Product contract](../PRODUCT.md).
 
 - Independent options collection, historical snapshots, input provenance,
   quality checks, collection diagnostics, monitoring and recovery groundwork.
-- BTC/Deribit two-cutoff comparisons with consistent reporting eligibility.
+- BTC options and Polymarket two-cutoff comparisons with consistent reporting eligibility; Polymarket additionally fixes the recorded contract set and resolution rules.
 - Immutable research findings, private access, note/CSV/JSON exports and offline
   probability reproduction. [Backend details](research-findings.md).
 - Existing dashboard chart overlay: a supporting visualization and local partner
   prototype. No external partner acceptance or SDK is established.
-- Research-first dashboard and homepage, compact ice-blue design, comparison
+- Research-first dashboard and homepage, compact orange dark/light design, comparison
   controls, context, evidence inspection and saved-finding retrieval.
+- Polymarket fixed-outcome history, event studies, market-input inspection and
+  immutable Findings integration; history exports in CSV/JSON and a shared interactive chart.
+
+### Positioning audit — 27 December 2026
+
+The missing local workflow was prediction-market research beyond a current curve.
+The new workspace closes history → exact-cutoff comparison → input inspection →
+saved finding → reproducible note/data export. Chart price levels now hand off
+directly into research; options findings also expose their original quote inputs.
+Views are tabbed rather than stacked to keep the analysis workspace compact.
+
+Recorded coverage remains a prerequisite, not a UI feature. Missing observations,
+changed contracts, stale quotes and absent provenance remain explicit gaps.
+Options IV/skew and cross-venue equivalence are not inferred for Polymarket.
+Saved-question consolidation and hosting remain the separate gates below.
 
 ## Next acceptance gates
 

@@ -32,7 +32,7 @@ fill-forward or substitution for a rejected latest collection is permitted.
 
 ### `POST /history`
 
-Add `from` (UTC datetime) and `interval_minutes` (60, 360 or 1440; default 360).
+Add `from` (UTC datetime) and `interval_minutes` (15, 60, 360 or 1440; default 360).
 The window must be positive, at most 90 days and at most 241 points. A regular
 grid starts at `from`; the exact `as_of` endpoint is always included.
 
@@ -108,3 +108,40 @@ assembled endpoints against an isolated local test database: missing history,
 late records, compatible/incompatible synthetic venues, daily tenor selection,
 sample floors, rejected collections, pending event horizons, PRO access and
 event-to-Finding arithmetic.
+
+## Polymarket research
+
+The optional `btc-research` production profile retains 30 days of detailed
+history. Older research cutoffs return `outside_retention_window`; saved findings
+remain readable. The 90-day percentile view is explicitly unavailable in that
+profile. See [resource-bounded deployment](lean-production.md).
+
+`/history`, `/events`, `/comparisons` and `/findings` accept `source: "polymarket"`.
+The canonical dashboard bundle supplies `checked_at` and `research_identity` for
+the selected exact settlement. Use that identity as `settlement_reference` and
+the selected `scope.model_version` and `scope.expires_at` in research requests.
+The identity is a versioned digest of the sorted terminal market IDs, strikes,
+contract titles and full resolution rules. It excludes prices, weights and
+observation times. Missing metadata prevents an identity; changed contract sets
+or rules prevent a match. This is conservative same-source research, **not** a
+certification of cross-venue settlement equivalence.
+
+The latest observed snapshot recorded by each cutoff is selected first; its
+contract identity and quality are checked afterward. There is no fallback to an
+older matching cohort. Quotes, snapshot and recorded spot provenance must meet
+the 180-second reporting policy at that cutoff. Older touch/dip fits are excluded.
+No missing history is reconstructed. The default Polymarket view samples one day
+at 15-minute cutoffs; 90-day/241-point limits remain unchanged.
+
+Prediction-market context contains spot; options IV, forward and skew remain
+null. Polymarket is rejected by `/cross-venue`, `/percentiles` and the options
+`/overview` endpoint. Frozen Findings use the existing ownership, immutability,
+CSV/Markdown/JSON export and arithmetic-verification contracts. JSON includes
+raw quote and resolution-rule provenance, and offline verification recomputes
+the contract-set identity from frozen evidence.
+
+The UI groups Distribution, Probability history, Repricing, Event study and
+Market inputs into tabs. Historical points and event windows preserve their exact
+thresholds/cutoffs when opened in Repricing. Saved Polymarket packets appear in
+the shared Findings library. Both sources expose recorded market inputs and
+chart-to-research price-level handoffs; history has CSV and JSON downloads.

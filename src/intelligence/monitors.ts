@@ -57,7 +57,8 @@ async function evaluate(row: PilotMonitor, asOf: Date) {
   }
 }
 export async function monitorRoutes(app: FastifyInstance) {
-  const routeConfig = { tier: 'PRO' as const, rateLimit: { timeWindow: 60_000, max: 60 } };
+  const routeConfig = { tier: 'PRO' as const, rateLimit: { timeWindow: 60_000,
+    max: (req: FastifyRequest) => Math.min(60, config.rateLimit.max, req.auth?.rateLimitPerMin ?? 60) } };
   app.addHook('onSend', async (_req, reply) => { reply.header('Cache-Control', 'private, no-store'); });
   app.get('/pilot/monitors', { config: routeConfig }, async (req) => {
     const rows = await prisma.pilotMonitor.findMany({ where: { ownerKeyId: owner(req) }, orderBy: { createdAt: 'asc' } });

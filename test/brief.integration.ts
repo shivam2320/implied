@@ -31,7 +31,7 @@ before(async () => {
 });
 after(async () => {
   if (app) await app.close();
-  if (prisma) { await prisma.optionsDistributionSnapshot.deleteMany({ where: { modelVersion: run } }); await prisma.$disconnect(); }
+  if (prisma) { await prisma.optionsCollectionAttempt.deleteMany({ where: { modelVersion: run } }); await prisma.optionsDistributionSnapshot.deleteMany({ where: { modelVersion: run } }); await prisma.$disconnect(); }
   await (await import('../src/lib/redis.js')).closeRedis(); await (await import('../src/queue/queues.js')).closeQueues();
 });
 const get = (time = at, hours = 1) => app.inject({ method: 'GET', url: `/v1/intelligence/BTC/brief?source=deribit&as_of=${encodeURIComponent(new Date(time).toISOString())}&lookback_hours=${hours}` });
@@ -64,4 +64,19 @@ test('trade preview returns the exact expiry and recorded spot history without f
   assert.equal(res.headers['cache-control'],'private, no-store');
   assert.equal((await app.inject({method:'GET',url:'/v1/intelligence/BTC/trade?source=polymarket'})).statusCode,400);
   assert.equal((await app.inject({method:'GET',url:'/v1/intelligence/BTC/trade?source=deribit&expires_at=2039-01-01T00:00:00.000Z'})).statusCode,404);
+});
+test('same-day rejected expiries remain selectable without fabricating fits or looking ahead', async () => {
+  const near = new Date(at + 3600000);
+  const base = { cycleId: run, source: 'deribit', asset: 'BTC', scope: 'expiry', modelVersion: run,
+    expiresAt: near, settlementReference: run, startedAt: new Date(at - 2000), observedAt: new Date(at - 2000), diagnostics: {} };
+  await prisma.optionsCollectionAttempt.createMany({ data: [
+    { ...base, recordedAt: new Date(at - 1000), status: 'rejected', reason: 'insufficient_strike_coverage' },
+    { ...base, recordedAt: new Date(at + 1000), status: 'accepted' },
+  ] });
+  const response = await get();
+  assert.equal(response.statusCode, 200, response.body);
+  const data = response.json().data;
+  const selection = data.selections.find((r: any) => r.model_version === run && r.expires_at === near.toISOString());
+  assert.equal(selection.collection_reason, 'insufficient_strike_coverage');
+  assert.equal(data.rows.some((r: any) => r.expires_at === near.toISOString()), false);
 });

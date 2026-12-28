@@ -34,6 +34,17 @@ function LoadState({ error, busy, retry }: { error: string; busy: boolean; retry
   return <>{busy && <p role="status">Evaluating recorded evidence…</p>}{error && <div className="feedback" role="alert"><span>{error}</span><button onClick={retry}>Retry</button></div>}</>;
 }
 const exportData = (name: string, data: unknown) => downloadFile(`implied-${name}.json`, JSON.stringify(data, null, 2), 'application/json');
+function exportHistoryCsv(data: ProbabilityHistory) {
+  const cell = (value: unknown) => {
+    const raw = String(value ?? '');
+    return `"${(/^[\s]*[=+\-@]/.test(raw) ? `'${raw}` : raw).replace(/"/g, '""')}"`;
+  };
+  const headers = ['source', 'expiry', 'model', 'contract_identity', 'threshold_usd', 'operator', 'cutoff', 'probability', 'snapshot_id', 'observed_at', 'recorded_at', 'reasons', 'flags'];
+  const q = data.request;
+  const rows = data.points.map(p => [q.source, q.expires_at, q.model_version, q.settlement_reference, q.threshold, q.operator,
+    p.cutoff, p.probability, p.snapshot_id, p.observed_at, p.recorded_at, p.reasons.join('; '), p.flags.join('; ')].map(cell).join(','));
+  downloadFile('implied-probability-history.csv', [headers.join(','), ...rows].join('\r\n'), 'text/csv');
+}
 const compactTime = (value: string) => new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
 const usd = (value: number) => `$${value.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 const pct = (value: number | null) => value == null ? '—' : percent(value);
@@ -65,8 +76,8 @@ export default function ResearchExploration({ request, defaultThreshold, onInspe
   </section>;
 }
 
-function HistoryPanel({ input, onInspect }: { input: ExplorationInput; onInspect: (request: ResearchInput) => void }) {
-  const [days, setDays] = useState(7), [minutes, setMinutes] = useState(360);
+export function HistoryPanel({ input, onInspect }: { input: ExplorationInput; onInspect: (request: ResearchInput) => void }) {
+  const [days, setDays] = useState(input.source === 'polymarket' ? 1 : 7), [minutes, setMinutes] = useState(input.source === 'polymarket' ? 15 : 360);
   const query = { ...input, from: new Date(Date.parse(input.as_of) - days * 86400000).toISOString(), interval_minutes: minutes };
   const result = useResearch<ProbabilityHistory>('history', query);
   const [selected, setSelected] = useState<string>();
@@ -85,9 +96,9 @@ function HistoryPanel({ input, onInspect }: { input: ExplorationInput; onInspect
   } };
   return <div className={s.panel}>
     <div className={s.controls}>
-      <label>Window<select aria-label="Probability history window" value={days} onChange={event => { const value = Number(event.target.value); setDays(value); if (value === 90 || value === 30 && minutes === 60) setMinutes(value === 90 ? 1440 : 360); }}><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
-      <label>Reporting interval<select aria-label="Probability sampling interval" value={minutes} onChange={event => setMinutes(Number(event.target.value))}><option value="60" disabled={days > 7}>1 hour</option><option value="360" disabled={days > 30}>6 hours</option><option value="1440">1 day</option></select></label>
-      {result.data && <button className="text-button" onClick={() => exportData('probability-history', result.data)}>Export history</button>}
+      <label>Window<select aria-label="Probability history window" value={days} onChange={event => { const value = Number(event.target.value); setDays(value); if (value === 90 || value === 30 && minutes <= 60 || value > 1 && minutes === 15) setMinutes(value === 90 ? 1440 : 360); }}><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+      <label>Reporting interval<select aria-label="Probability sampling interval" value={minutes} onChange={event => setMinutes(Number(event.target.value))}><option value="15" disabled={days > 1}>15 minutes</option><option value="60" disabled={days > 7}>1 hour</option><option value="360" disabled={days > 30}>6 hours</option><option value="1440">1 day</option></select></label>
+      {result.data && <><button className="text-button" onClick={() => exportData('probability-history', result.data)}>Export JSON</button><button className="text-button" onClick={() => exportHistoryCsv(result.data!)}>Export CSV</button></>}
     </div>
     <LoadState {...result} />
     {result.data && <>
@@ -172,7 +183,7 @@ function PercentilePanel({ input }: { input: ExplorationInput }) {
   </div>;
 }
 
-function EventPanel({ input, onInspect }: { input: ExplorationInput; onInspect: (request: ResearchInput) => void }) {
+export function EventPanel({ input, onInspect }: { input: ExplorationInput; onInspect: (request: ResearchInput) => void }) {
   const [name, setName] = useState(''), [time, setTime] = useState(new Date(Date.parse(input.as_of) - 86400000).toISOString().slice(0, -1));
   const [url, setUrl] = useState(''), [event, setEvent] = useState<{ event_name: string; event_at: string; event_url?: string }>();
   const result = useResearch<EventStudy>('events', event ? { ...input, ...event } : null);

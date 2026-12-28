@@ -327,6 +327,7 @@ model ExpectedPriceSnapshot {
   capturedAt  DateTime @default(now())
 
   @@index([asset, horizon, capturedAt])
+  @@index([capturedAt], map: "expected_retention")
 }
 
 // Asset-global sentiment score over time. Powers the 1h/4h/24h sentiment
@@ -340,6 +341,7 @@ model SentimentSnapshot {
   capturedAt DateTime @default(now())
 
   @@index([asset, capturedAt])
+  @@index([capturedAt], map: "sentiment_retention")
 }
 
 // Asset-global volatility-flow score over time. Powers the 1h/4h/24h volatility
@@ -351,6 +353,7 @@ model VolatilitySnapshot {
   capturedAt DateTime @default(now())
 
   @@index([asset, capturedAt])
+  @@index([capturedAt], map: "volatility_retention")
 }
 
 // Asset-global smart-money cohort sentiment over time. Powers smart-money
@@ -364,6 +367,7 @@ model SmartMoneySnapshot {
   capturedAt DateTime @default(now())
 
   @@index([asset, capturedAt])
+  @@index([capturedAt], map: "smart_money_retention")
 }
 
 // ─── Archived pre-dashboard recommendation tables ──────────────────────────
@@ -449,6 +453,7 @@ model PriceTick {
   at     DateTime @default(now())
 
   @@index([asset, at])
+  @@index([at], map: "price_tick_retention")
 }
 
 // ─── Historical intelligence capture (the moat) ──────────────────────────────
@@ -472,6 +477,7 @@ model OptionsDistributionSnapshot {
 
   @@unique([source, asset, expiresAt, settlementReference, observedAt, modelVersion], map: "options_distribution_identity")
   @@index([asset, observedAt])
+  @@index([observedAt], map: "options_retention")
   @@index([source, asset, expiresAt, observedAt], map: "OptionsDistributionSnapshot_source_asset_expiresAt_observedAt_i")
   @@index([source, asset, expiresAt, modelVersion, observedAt, id], map: "options_intelligence_history")
 }
@@ -497,6 +503,7 @@ model OptionsCollectionAttempt {
   @@index([source, asset, recordedAt, id], map: "options_collection_source_history")
   @@index([source, asset, expiresAt, recordedAt, id], map: "options_collection_expiry_history")
   @@index([cycleId])
+  @@index([recordedAt], map: "collection_retention")
 }
 
 model DistributionSnapshot {
@@ -510,6 +517,7 @@ model DistributionSnapshot {
   capturedAt   DateTime @default(now())
 
   @@index([asset, horizon, capturedAt])
+  @@index([capturedAt], map: "distribution_retention")
 }
 
 // Canonical distribution fitted directly from Polymarket price-threshold markets.
@@ -553,6 +561,7 @@ model ImpliedDistributionSnapshot {
   @@unique([asset, expiresAt, observedAt, modelVersion], map: "implied_distribution_identity")
   @@index([asset, expiresAt, modelVersion, observedAt, id], map: "implied_intelligence_history")
   @@index([asset, observedAt])
+  @@index([observedAt], map: "implied_retention")
   @@index([asset, bucket, observedAt])
   @@index([asset, expiresAt, observedAt])
 }
@@ -601,6 +610,7 @@ model ModelFitEval {
   @@index([asset, modelVersion, bucket, firedAt])
   @@index([asset, modelVersion, expiresAt])
   @@index([evaluated, expiresAt])
+  @@index([expiresAt], map: "fit_eval_retention")
 }
 
 // Support/resistance hold-rate capture. Each declared key level is logged with its
@@ -631,6 +641,7 @@ model ModelLevelEval {
   @@index([asset, modelVersion, basis, bucket, firedAt])
   @@index([asset, modelVersion, expiresAt])
   @@index([evaluated, expiresAt])
+  @@index([expiresAt], map: "level_eval_retention")
 }
 
 // Archived outcome rows from the removed recommendation system.

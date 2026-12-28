@@ -2,11 +2,17 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
 import { enqueueIngestion, enqueueAnalytics } from '../queue/queues.js';
+import { config } from '../config/index.js';
 
 /** Health, readiness and operational endpoints. */
 export async function systemRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/system/capabilities', async () => ({
+    data: { profile: config.researchOnly ? 'btc-research' : 'full',
+      history_retention_days: config.retention.enabled ? config.retention.days : null,
+      saved_findings_expire: false, automatic_retention: config.retention.enabled },
+  }));
   // Liveness — public, never touches dependencies.
-  app.get('/health', { config: { public: true }, schema: { tags: ['system'] } }, async () => ({
+  app.get('/health', { config: { public: true, pressureHandler: () => undefined }, schema: { tags: ['system'] } }, async () => ({
     status: 'ok',
     service: 'implied',
     ts: new Date().toISOString(),
@@ -57,12 +63,14 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Operational: trigger an on-demand ingestion / analytics cycle.
-  app.post('/system/ingest', { schema: { tags: ['system'], summary: 'Trigger an ingestion cycle' } }, async () => {
+  // Enable only on a private operator deployment, never on a customer-facing API.
+  if (!config.operationsEnabled) return;
+  app.post('/system/ingest', { config: { tier: 'INSTITUTIONAL' }, schema: { tags: ['system'], summary: 'Trigger an ingestion cycle' } }, async () => {
     await enqueueIngestion();
     return { enqueued: 'ingestion' };
   });
 
-  app.post('/system/recompute', { schema: { tags: ['system'], summary: 'Trigger a descriptive analytics cycle' } }, async () => {
+  app.post('/system/recompute', { config: { tier: 'INSTITUTIONAL' }, schema: { tags: ['system'], summary: 'Trigger a descriptive analytics cycle' } }, async () => {
     await enqueueAnalytics();
     return { enqueued: 'analytics' };
   });

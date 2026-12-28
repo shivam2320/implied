@@ -75,8 +75,8 @@ test('fresh quotes cannot rejuvenate stale, future or mismatched reference-price
 test('reference freshness is evaluated at the requested cutoff and agrees across latest/history reads', async () => {
   const chain = providerChain();
   chain.spotReference!.observed_at = new Date(chain.observedAt - MAX_QUOTE_AGE_MS).toISOString();
-  const snapshot = row(chain), find = prisma.optionsDistributionSnapshot.findMany;
-  prisma.optionsDistributionSnapshot.findMany = (async () => [snapshot]) as typeof find;
+  const snapshot = row(chain), find = prisma.$queryRaw;
+  prisma.$queryRaw = (async () => [snapshot]) as typeof find;
   try {
     const atFit = fromOptions(snapshot, snapshot.observedAt);
     assert.ok(atFit.quality.usable);
@@ -88,7 +88,7 @@ test('reference freshness is evaluated at the requested cutoff and agrees across
     assert.equal(latest.distributions[0]!.availability, 'stale');
     assert.deepEqual(latest.distributions[0]!.spot_reference, now.spot_reference);
     assert.deepEqual(latest.distributions[0]!.quality_flags, now.quality.flags);
-  } finally { prisma.optionsDistributionSnapshot.findMany = find; }
+  } finally { prisma.$queryRaw = find; }
 });
 
 test('Deribit receipt timestamp is independent of slower book collection and never invents a provider timestamp', async (t) => {

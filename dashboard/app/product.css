@@ -46,6 +46,7 @@ body{background:var(--ui-bg)}
 .product h1,.product h2,.product h3{text-wrap:balance}
 .product label,.header-title,.header-title>div,.comparison-identity>div{min-width:0}
 .header-tools{align-items:flex-end}
+.product .header-tools .icon-button{width:44px;height:44px;border-radius:10px;background:var(--ui-input)}
 .comparison-identity>div>span,.field-note{overflow-wrap:anywhere}
 .overview-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px}
 .overview-heading>span{font-size:12px;color:var(--ui-muted)}

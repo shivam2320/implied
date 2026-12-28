@@ -5,7 +5,7 @@ import { OPTIONS_SOURCES } from '../options/types.js';
 const time = z.string().datetime({ offset: true });
 const finite = z.number().finite();
 export const researchInput = z.object({
-  source: z.enum(OPTIONS_SOURCES),
+  source: z.enum([...OPTIONS_SOURCES, 'polymarket']),
   expires_at: time,
   settlement_reference: z.string().trim().min(1).max(200),
   model_version: z.string().trim().min(1).max(100),

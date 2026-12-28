@@ -4,8 +4,9 @@ import { quantile } from '../options/distribution.js';
 import { IMPLIED_RANGE_BANDS } from '../options/ranges.js';
 import { assembleResearch } from './research.js';
 import { researchInput, researchComparison, type ResearchComparison, type ResearchReading } from './research.schema.js';
+import { OPTIONS_SOURCES } from '../options/types.js';
 
-export const overviewInput = researchInput.omit({ threshold: true, operator: true });
+export const overviewInput = researchInput.omit({ threshold: true, operator: true }).extend({ source: z.enum(OPTIONS_SOURCES) });
 const chance = z.number().finite().min(0).max(1).nullable();
 const band = z.object({
   mass: z.number(), low: z.number().finite().positive(), high: z.number().finite().positive(),

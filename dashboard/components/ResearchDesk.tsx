@@ -1,13 +1,14 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api, getKey } from '@/lib/api';
-import { errorMessage, flagLabel, path, seriesKey, utc, type DistributionRecord, type HistoryPage, type Series, type SeriesPage } from '@/lib/intelligence';
+import { errorMessage, flagLabel, path, seriesKey, sourceNames, utc, type DistributionRecord, type HistoryPage, type Series, type SeriesPage } from '@/lib/intelligence';
 import { downloadFile } from '@/lib/pilot';
 import type { ResearchComparison, ResearchFinding, ResearchInput } from '../../src/intelligence/research.schema';
 import Icon from './research/Icon';
 import Dialog from './research/Dialog';
 import UtcDateTimeField from './research/UtcDateTimeField';
 import ComparisonChart from './research/ComparisonChart';
+import MarketInputs from './research/MarketInputs';
 import { date, figure } from './research/Overview';
 import { OPTIONS_SOURCE_NAMES, type OptionsSource } from '../../src/options/types';
 
@@ -105,7 +106,7 @@ function Evidence({ comparison: c, onClose }: { comparison: ResearchComparison; 
   return <Dialog title="Evidence & methodology" onClose={onClose}><div className="evidence-content">{([['Reference', c.reference], ['Current', c.current]] as const).map(([label, reading]) => <section key={label}><h3>{label} reading <span className="subtle-badge">{reading.status}</span></h3><dl><dt>Requested cutoff</dt><dd>{utc(reading.cutoff)}</dd><dt>Observed</dt><dd>{utc(reading.snapshot?.observed_at || null)}</dd><dt>Recorded</dt><dd>{utc(reading.snapshot?.recorded_at || null)}</dd><dt>Snapshot</dt><dd>{reading.snapshot?.id || 'Unavailable'}</dd></dl>{[...reading.reasons, ...reading.quality_flags, ...(reading.context?.reasons || [])].length > 0 && <ul>{[...new Set([...reading.reasons, ...reading.quality_flags, ...(reading.context?.reasons || [])])].map(reason => <li key={reason}>{flagLabel(reason)}</li>)}</ul>}</section>)}<section><h3>Contract identity</h3><dl><dt>Settlement reference</dt><dd>{c.request.settlement_reference}</dd><dt>Model</dt><dd>{c.request.model_version}</dd><dt>Policy / evaluator</dt><dd>{c.policy.version} / {c.evaluator_version}</dd></dl></section><section><h3>Interpretation</h3><ul>{c.limitations.map(text => <li key={text}>{text}</li>)}</ul></section></div></Dialog>;
 }
 
-function FindingResult({ comparison: c, finding }: { comparison: ResearchComparison; finding?: ResearchFinding }) {
+export function FindingResult({ comparison: c, finding }: { comparison: ResearchComparison; finding?: ResearchFinding }) {
   const [evidence, setEvidence] = useState(false), [error, setError] = useState(''), [exporting, setExporting] = useState('');
   async function download(format: 'json' | 'csv' | 'markdown') {
     if (!finding) return;
@@ -124,18 +125,22 @@ function FindingResult({ comparison: c, finding }: { comparison: ResearchCompari
     </div>
     {c.status !== 'eligible' && <div className="feedback"><Icon name="info" /><span>{c.reasons.map(reason => `${reason.startsWith('reference:') ? 'Reference' : 'Current'}: ${flagLabel(reason.split(':').slice(1).join(':'))}`).join('. ')}</span></div>}
     <div className="comparison-grid">
-      <section className="research-card"><header className="card-heading"><div><h2>Implied settlement distribution</h2><p>{OPTIONS_SOURCE_NAMES[c.request.source]} · {utc(c.request.expires_at)} settlement · risk-neutral pricing</p></div><button className="icon-button" aria-label="Inspect comparison evidence" onClick={() => setEvidence(true)}><Icon name="info" size={17} /></button></header><div className="distribution-legend"><span><i className="legend-line reference" />Reference</span><span><i className="legend-line" />Current</span></div><ComparisonChart comparison={c} /></section>
+      <section className="research-card"><header className="card-heading"><div><h2>Implied settlement distribution</h2><p>{sourceNames[c.request.source]} · {utc(c.request.expires_at)} settlement · {c.request.source === 'polymarket' ? 'prediction-market pricing' : 'risk-neutral pricing'}</p></div><button className="icon-button" aria-label="Inspect comparison evidence" onClick={() => setEvidence(true)}><Icon name="info" size={17} /></button></header><div className="distribution-legend"><span><i className="legend-line reference" />Reference</span><span><i className="legend-line" />Current</span></div><ComparisonChart comparison={c} allowPartial /></section>
       <section className="research-card context-card"><header className="card-heading"><div><h2>Market context</h2><p>From the same two readings</p></div></header>
         {[
           { label: 'BTC spot', unit: 'USD', before: c.reference.context?.spot_usd, current: c.current.context?.spot_usd, delta: c.context_changes.spot_percent, suffix: '%', price: true },
           { label: 'ATM implied volatility', unit: '% annualized', before: c.reference.context?.atm_iv == null ? null : c.reference.context.atm_iv * 100, current: c.current.context?.atm_iv == null ? null : c.current.context.atm_iv * 100, delta: c.context_changes.atm_iv_vp, suffix: 'vol pts' },
           { label: '25Δ put − call IV', unit: 'vol points', before: c.reference.context?.put_minus_call_iv_vp, current: c.current.context?.put_minus_call_iv_vp, delta: c.context_changes.put_minus_call_iv_vp, suffix: 'vol pts' },
-        ].map(row => <div className="context-reading" key={row.label}><div><span>{row.label}</span><small>{row.unit}</small></div><strong>{figure(row.current)}<span className={row.price && row.delta != null ? row.delta >= 0 ? 'market-up' : 'market-down' : ''}>{signed(row.delta)} {row.delta == null ? '' : row.suffix}</span></strong><p>Reference {figure(row.before)}</p></div>)}
+        ].filter(row => c.request.source !== 'polymarket' || row.price).map(row => <div className="context-reading" key={row.label}><div><span>{row.label}</span><small>{row.unit}</small></div><strong>{figure(row.current)}<span className={row.price && row.delta != null ? row.delta >= 0 ? 'market-up' : 'market-down' : ''}>{signed(row.delta)} {row.delta == null ? '' : row.suffix}</span></strong><p>Reference {figure(row.before)}</p></div>)}
       </section>
     </div>
     <section className="research-card note-card"><div className="note-icon"><Icon name="file" size={23} /></div><div className="note-copy"><h2>{finding ? 'Saved research finding' : 'Research note preview'}</h2><p>{c.note}</p><small>{finding ? `Saved ${utc(finding.created_at)} · ${finding.id}` : 'Save to freeze both readings and export the evidence.'}</small></div><div className="note-actions">{finding && <details className="export-menu"><summary className="primary-button"><Icon name="download" size={17} />Export finding</summary><div>{(['markdown', 'csv', 'json'] as const).map(format => <button disabled={!!exporting} key={format} onClick={() => void download(format)}>{exporting === format ? 'Exporting…' : format === 'markdown' ? 'Research note (.md)' : format === 'csv' ? 'Spreadsheet (.csv)' : 'Full evidence (.json)'}</button>)}</div></details>}<button className="text-button" onClick={() => setEvidence(true)}>Inspect evidence<Icon name="chevron" size={15} /></button></div></section>
     {error && <div className="feedback" role="alert">{error}</div>}
     {evidence && <Evidence comparison={c} onClose={() => setEvidence(false)} />}
+    <details className="research-card"><summary>Underlying market inputs · reference and current</summary>
+      <h3>Reference inputs</h3><MarketInputs inputs={c.reference.evidence?.inputs} prediction={c.request.source === 'polymarket'} />
+      <h3>Current inputs</h3><MarketInputs inputs={c.current.evidence?.inputs} prediction={c.request.source === 'polymarket'} />
+    </details>
   </div>;
 }
 

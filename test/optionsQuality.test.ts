@@ -47,8 +47,8 @@ test('accepted fit diagnostics preserve inputs and the existing fitter result', 
 });
 
 test('latest and historical reads share freshness, flags and analytical probabilities', async () => {
-  const row = snapshot(), find = prisma.optionsDistributionSnapshot.findMany;
-  prisma.optionsDistributionSnapshot.findMany = (async () => [row]) as typeof find;
+  const row = snapshot(), find = prisma.$queryRaw;
+  prisma.$queryRaw = (async () => [row]) as typeof find;
   try {
     const current = fromOptions(row, new Date());
     const latest = await getOptionsDistributions('BTC', 'deribit');
@@ -66,11 +66,11 @@ test('latest and historical reads share freshness, flags and analytical probabil
     assert.equal(stale.distributions[0]!.availability, 'stale');
     assert.equal(stale.sources[0]!.status, 'stale');
     assert.equal(stale.availability, 'unavailable');
-  } finally { prisma.optionsDistributionSnapshot.findMany = find; }
+  } finally { prisma.$queryRaw = find; }
 });
 
 test('corrupt identity and unusable fits are withheld consistently without poisoning another expiry', async () => {
-  const healthy = snapshot(), find = prisma.optionsDistributionSnapshot.findMany;
+  const healthy = snapshot(), find = prisma.$queryRaw;
   try {
     for (const [mutate, status] of [
       [(p: any) => { p.distribution.components[0].weight = 0; }, 'invalid'],
@@ -80,22 +80,22 @@ test('corrupt identity and unusable fits are withheld consistently without poiso
     ] as const) {
       const bad = { ...healthy, id: 'bad', payload: structuredClone(healthy.payload) };
       mutate(bad.payload);
-      prisma.optionsDistributionSnapshot.findMany = (async () => [bad, healthy]) as typeof find;
+      prisma.$queryRaw = (async () => [bad, healthy]) as typeof find;
       const latest = await getOptionsDistributions('BTC', 'deribit');
       assert.deepEqual(latest.distributions.map((d) => d.id), [healthy.id]);
       assert.equal(latest.rejected_distributions[0]!.status, status);
       if (status === 'invalid') assert.throws(() => fromOptions(bad, new Date()), (e: any) => e.code === 'INVALID_DISTRIBUTION');
       else assert.throws(() => probability(fromOptions(bad, new Date()), 100, 'gt'), /usable terminal/);
     }
-  } finally { prisma.optionsDistributionSnapshot.findMany = find; }
+  } finally { prisma.$queryRaw = find; }
 });
 
 test('ETH retains latest-surface support and plotting uses validated parameters rather than stored points', async () => {
-  const row = snapshot(), payload = row.payload as any, find = prisma.optionsDistributionSnapshot.findMany;
+  const row = snapshot(), payload = row.payload as any, find = prisma.$queryRaw;
   row.asset = payload.asset = 'ETH';
   payload.distribution.points = [{ price: 1, density: -42, cumulative: 2 }];
   payload.distribution.median = -1;
-  prisma.optionsDistributionSnapshot.findMany = (async () => [row]) as typeof find;
+  prisma.$queryRaw = (async () => [row]) as typeof find;
   try {
     assert.equal(validateOptionsSnapshot(row, new Date()).fit.asset, 'ETH');
     assert.throws(() => fromOptions(row, new Date()), /BTC distribution required/);
@@ -104,5 +104,5 @@ test('ETH retains latest-surface support and plotting uses validated parameters 
     assert.equal(distribution.points.length, 241);
     assert.ok(Math.abs(optionsCdf(distribution.median, distribution.components) - 0.5) < 1e-8);
     assert.ok(distribution.points.every((p) => p.density >= 0 && p.cumulative >= 0 && p.cumulative <= 1 + 1e-12));
-  } finally { prisma.optionsDistributionSnapshot.findMany = find; }
+  } finally { prisma.$queryRaw = find; }
 });

@@ -15,7 +15,9 @@ export async function persistCollection(fits: OptionsDistribution[], attempts: C
       if (fits.length) await tx.optionsDistributionSnapshot.createMany({
         data: fits.map((fit) => ({ source: fit.source, asset: fit.asset, expiresAt: new Date(fit.expires_at),
           observedAt: new Date(fit.observed_at), settlementReference: fit.settlement_reference,
-          modelVersion: fit.model_version, payload: fit as unknown as Prisma.InputJsonValue })),
+          modelVersion: fit.model_version,
+          // Chart samples are regenerated on reads. Preserve model and quote evidence.
+          payload: { ...fit, distribution: { ...fit.distribution, points: [] } } as unknown as Prisma.InputJsonValue })),
         skipDuplicates: true,
       });
       await tx.optionsCollectionAttempt.createMany({ data: attempts });

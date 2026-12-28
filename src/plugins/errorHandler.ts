@@ -30,6 +30,11 @@ export const errorHandlerPlugin = fp(async function errorHandlerPlugin(app: Fast
         .status(err.statusCode)
         .send({ error: { code: err.code, message: err.message, details: err.details } });
     }
+    if (err.code === 'FST_UNDER_PRESSURE') {
+      return reply.code(503).header('Retry-After', '5').send({
+        error: { code: 'SERVICE_BUSY', message: 'Service under heavy load. Retry shortly.' },
+      });
+    }
     // Fastify rate-limit / other tagged errors carry statusCode.
     if (typeof err.statusCode === 'number' && err.statusCode < 500) {
       return reply

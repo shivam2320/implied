@@ -24,24 +24,21 @@ export async function registerOptionsSchedule(): Promise<void> {
  */
 export async function registerSchedules(): Promise<void> {
   await registerOptionsSchedule();
+  if (config.retention.enabled) {
+    await analyticsQueue.upsertJobScheduler(JOB.pruneHistory, { every: 3_600_000 },
+      { name: JOB.pruneHistory, data: {} });
+  } else await analyticsQueue.removeJobScheduler(JOB.pruneHistory);
 
-  await ingestionQueue.add(
-    JOB.pollMarkets,
-    {},
-    {
-      repeat: { every: config.ingestion.pollIntervalMs },
-      jobId: 'repeat:poll-markets',
-    },
-  );
-
-  await analyticsQueue.add(
-    JOB.computeAnalytics,
-    {},
-    {
-      repeat: { every: config.ingestion.analyticsIntervalMs },
-      jobId: 'repeat:compute-analytics',
-    },
-  );
+  for (const [queue, name, every] of [
+    [ingestionQueue, JOB.pollMarkets, config.ingestion.pollIntervalMs],
+    [analyticsQueue, JOB.computeAnalytics, config.ingestion.analyticsIntervalMs],
+  ] as const) {
+    // Remove only legacy repeat schedules belonging to this pipeline.
+    for (const old of await queue.getRepeatableJobs()) {
+      if (old.name === name && old.key !== name) await queue.removeRepeatableByKey(old.key);
+    }
+    await queue.upsertJobScheduler(name, { every }, { name, data: {} });
+  }
 
   logger.info(
     {

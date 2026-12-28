@@ -23,6 +23,10 @@ export const flagLabel = (flag: string) => ({
   quote_freshness_unverified: 'Input quote freshness could not be verified', threshold_extrapolated: 'Threshold is outside quoted strikes',
   future_quote: 'Input quote is later than the observation', quotes_rejected: 'Some input quotes were rejected',
   fit_outside_spread: 'Fit error exceeds quoted spreads',
+  contract_identity_unknown: 'Recorded contract rules are incomplete',
+  outside_retention_window: 'This cutoff is outside the retained historical window',
+  snapshot_identity_mismatch: 'Contract set, settlement or model differs from the selected research question',
+  options_volatility_not_applicable: 'Options IV and skew do not apply to prediction-market prices',
 } as Record<string, string>)[flag] || flag.replace(/_/g, ' ');
 export function errorMessage(error: unknown): string {
   const e = error as { status?: number; message?: string; details?: { reasons?: string[] } };

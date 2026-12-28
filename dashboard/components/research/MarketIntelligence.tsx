@@ -12,7 +12,7 @@ import { OPTIONS_SOURCE_NAMES, type OptionsSource } from '../../../src/options/t
 import { IMPLIED_RANGE_BANDS } from '../../../src/options/ranges';
 import ResearchExploration from './ResearchExploration';
 
-type Selection = { expires_at: string; model_version: string; settlement_reference: string };
+type Selection = { expires_at: string; model_version: string; settlement_reference: string; collection_reason?: string | null };
 type Props = {
   at: string; source: OptionsSource; loading: boolean; selections: Selection[];
   onInspect: (request: ResearchInput) => void;
@@ -27,7 +27,7 @@ const shortTime = (value: string) => new Date(value).toLocaleString('en-GB', { d
 export default function MarketIntelligence({ at, source, loading, selections, onInspect }: Props) {
   const [selected, setSelected] = useState('');
   // Default by maturity, never by whichever fit happens to look usable.
-  const initial = selections.find(row => Date.parse(row.expires_at) >= Date.parse(at) + 7 * 86400000) ?? selections[0];
+  const initial = selections.filter(row => Date.parse(row.expires_at) > Date.parse(at)).sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at))[0];
   const selection = selected ? selections.find(row => key(row) === selected) : initial;
   return <section className={s.intelligence} aria-label="Market repricing intelligence">
     <div className={s.scope}>
@@ -36,8 +36,8 @@ export default function MarketIntelligence({ at, source, loading, selections, on
         disabled={loading || !selections.length} onChange={event => setSelected(event.target.value)}>
         {!selections.length && <option value="">{loading ? 'Loading settlements…' : `No recorded ${OPTIONS_SOURCE_NAMES[source]} settlements`}</option>}
         {selected && !selection && <option value={selected}>Selected settlement unavailable</option>}
-        {selections.map((row, index) => <option key={key(row)} value={key(row)}>{shortTime(row.expires_at)}{selections.filter(other => other.expires_at === row.expires_at).length > 1 ? ` · Series ${index + 1}` : ''}</option>)}
-      </select></label>{selection && <details className={s.identity}><summary>Contract details</summary><dl><dt>Model</dt><dd>{selection.model_version}</dd><dt>Settlement reference</dt><dd>{selection.settlement_reference}</dd></dl></details>}</div>
+        {selections.map((row, index) => <option key={key(row)} value={key(row)}>{shortTime(row.expires_at)}{row.expires_at.slice(0, 10) === at.slice(0, 10) ? ' · Today' : ''}{row.collection_reason ? ' · unavailable' : ''}{selections.filter(other => other.expires_at === row.expires_at).length > 1 ? ` · Series ${index + 1}` : ''}</option>)}
+      </select></label></div>
     </div>
     <SelectedMarket key={`${source}:${at}:${selection ? key(selection) : 'none'}`} at={at} source={source} selection={selection} loading={loading} onInspect={onInspect} />
   </section>;
@@ -71,11 +71,12 @@ function SelectedMarket({ at, source, selection, loading, onInspect }: Omit<Prop
     <div className={s.lead}>
       <section className={`research-card ${s.distribution}`}>
         <header className="card-heading"><div><h2>Implied probability distribution</h2><p>{selection ? `${shortTime(selection.expires_at)} UTC settlement` : 'Select a recorded settlement to begin'}</p></div><span className="subtle-badge">Risk-neutral pricing</span></header>
+        {selection?.collection_reason && <p className={s.caption} role="status">Latest collection: {selection.collection_reason === 'insufficient_strike_coverage' ? 'Not enough fresh, two-sided strikes on both sides of the forward to fit this expiry.' : selection.collection_reason === 'invalid_forward' ? 'A valid forward price could not be established from the available quotes.' : selection.collection_reason.replace(/_/g, ' ')} No substitute expiry is used.</p>}
         <div className={s.legend}>
           <span><i className="legend-line" />Current{c && c.current.status !== 'eligible' ? ' · unavailable' : ''}</span>
           <span><i className="legend-line reference" />{elapsed} earlier{alternativeCutoff ? ' · alternative' : ''}{c && c.reference.status !== 'eligible' ? ' · unavailable' : ''}</span>
         </div>
-        {pending ? <div className="chart-skeleton" role="status" aria-label="Loading probability distributions" /> : <ComparisonChart comparison={c} allowPartial showThreshold={false} />}
+        {pending ? <div className="chart-skeleton" role="status" aria-label="Loading probability distributions" /> : <ComparisonChart comparison={c} allowPartial showThreshold={false} onResearch={c ? (threshold, operator) => onInspect({ ...c.request, threshold, operator }) : undefined} />}
         <div className={s.bands} aria-label="Central implied price ranges">{IMPLIED_RANGE_BANDS.map(({ sigma, mass }) => {
           const band = data?.ranges.current.find(row => row.mass === mass), before = data?.ranges.reference.find(row => row.mass === mass);
           return <div key={mass}><span>{sigma}σ equivalent · {(mass * 100).toFixed(2)}%{band?.extrapolated && <span title="One or both bounds lie outside observed option strikes"> *</span>}</span>

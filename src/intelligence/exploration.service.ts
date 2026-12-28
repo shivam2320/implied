@@ -1,8 +1,9 @@
 import type { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
+import { config } from '../config/index.js';
 import { databaseRead } from './service.js';
-import { readAt } from './research.service.js';
+import { readAt, readManyAt } from './research.service.js';
 import { assembleResearch, REPORTING_POLICY } from './research.js';
 import { OPTIONS_SOURCES } from '../options/types.js';
 import { checkAsOf, compatibleReadings, empiricalRank, explorationRequest, historyCutoffs, postEventReading } from './exploration.js';
@@ -16,8 +17,8 @@ export async function probabilityHistory(input: z.infer<typeof historyInput>) {
   const request = explorationRequest(input);
   return databaseRead(() => prisma.$transaction(async tx => {
     const points = [];
-    for (const cutoff of cutoffs) {
-      const reading = await readAt(tx, request, cutoff);
+    for (const reading of await readManyAt(tx, request, cutoffs)) {
+      const cutoff = reading.cutoff;
       points.push({ cutoff, snapshot_id: reading.snapshot?.id ?? null, observed_at: reading.snapshot?.observed_at ?? null,
         recorded_at: reading.snapshot?.recorded_at ?? null, probability: reading.probability,
         flags: reading.quality_flags, reasons: reading.reasons });
@@ -58,6 +59,8 @@ export async function crossVenue(input: ExplorationInput) {
 }
 
 export async function volatilityPercentiles(input: z.infer<typeof percentileInput>) {
+  if (config.retention.enabled && input.lookback_days > config.retention.days)
+    throw new AppError(400, 'RETENTION_WINDOW', `This deployment retains ${config.retention.days} days of detailed history.`);
   checkAsOf(input.as_of);
   const request = explorationRequest(input), end = Date.parse(input.as_of);
   const tenor = (Date.parse(input.expires_at) - end) / DAY;

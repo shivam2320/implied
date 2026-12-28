@@ -8,6 +8,7 @@ import { history, getDistribution, sourceStatus, listSeries } from './service.js
 import { compare, probability } from './distributions.js';
 import { buildOverlay, overlayResponse } from './overlay.js';
 import { response, historyResponse, distributionResponse, probabilityResponse, comparisonResponse, statusResponse, seriesResponse } from './response.schema.js';
+import { config } from '../config/index.js';
 
 const time = z.string().datetime({ offset: true });
 const asOf = z.object({ as_of: time }).strict();
@@ -26,7 +27,7 @@ function checkTime(asOf: string, from?: string) {
 }
 
 export async function intelligenceRoutes(app: FastifyInstance): Promise<void> {
-  const routeConfig = { rateLimit: { timeWindow: 60_000, max: (req: FastifyRequest) => req.auth?.rateLimitPerMin ?? 120 } };
+  const routeConfig = { rateLimit: { timeWindow: 60_000, max: (req: FastifyRequest) => Math.min(config.rateLimit.max, req.auth?.rateLimitPerMin ?? 120) } };
   app.addHook('onSend', async (_req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
     if (reply.statusCode === 503) reply.header('Retry-After', '5');

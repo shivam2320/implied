@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { researchFixture } from './helpers/researchFixture.js';
 import { verifyFindingArithmetic } from '../src/intelligence/research.js';
 import { OPTIONS_SOURCES, OPTIONS_SOURCE_NAMES } from '../src/options/types.js';
+import { predictionIdentity } from '../src/intelligence/predictionIdentity.js';
 
 const url = new URL(process.env.DATABASE_URL ?? 'postgresql://invalid/invalid');
 if (process.env.IMPLIED_INTEGRATION_TEST !== '1' || !url.pathname.endsWith('_test') || !['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Explicit local *_test database required.');
@@ -36,6 +37,7 @@ after(async () => {
     await prisma.researchFinding.deleteMany({ where: { ownerKeyId: { in: owners } } });
     await prisma.optionsCollectionAttempt.deleteMany({ where: { modelVersion: { startsWith: run } } });
     await prisma.optionsDistributionSnapshot.deleteMany({ where: { modelVersion: { startsWith: run } } });
+    await prisma.impliedDistributionSnapshot.deleteMany({ where: { modelVersion: { startsWith: run } } });
     await prisma.apiKey.deleteMany({ where: { label: run } });
     await prisma.$disconnect();
   }
@@ -290,4 +292,71 @@ test('newer rejected collection prevents silent fallback and is frozen as unavai
   assert.equal(overview.ranges.current.length, 0);
   assert.equal(overview.alternative, null);
   assert.ok(overview.outcomes.every((row: { current_probability: unknown; change_pp: unknown }) => row.current_probability === null && row.change_pp === null));
+});
+
+test('Polymarket history, event repricing and private findings preserve contract rules, cutoffs and frozen arithmetic', async () => {
+  const now = Date.now() - 10000, before = now - 3600000, expiry = new Date(now + 86400000);
+  const model = `${run}-prediction`;
+  const make = (cutoff: number, median: number) => {
+    const observed = new Date(cutoff - 1000);
+    return { asset: 'BTC', bucket: 'daily', observedAt: observed, recordedAt: new Date(cutoff - 500), expiresAt: expiry,
+      spot: 100, tauYears: 1 / 365, params: { mu1: Math.log(median), mu2: Math.log(median), sigma1: .1, sigma2: .1, lambda: 1 },
+      median, p05: median * .85, p25: median * .94, p75: median * 1.07, p95: median * 1.18,
+      sigmaMix: .1, sigmaRefSqrtTau: .1, dispersionGap: 0, drift: 0, skew5: 0, conviction: .8, fitRmse: .01, nMarkets: 3, coverage: 1,
+      modelVersion: model, fitDiagnostics: { constraintKinds: { ABOVE: 3 }, identification: { status: 'identified' },
+        qualityGate: { status: 'passed' }, spotProvenance: { source: 'synthetic-test-spot', price: 100, observed_at: observed.toISOString() },
+        inputProvenance: { constraints: [90, 100, 110].map(strike => ({ kind: 'ABOVE', market_id: `${run}-${strike}`, strikes: [strike],
+          quote_observed_at: observed.toISOString(), best_bid: .4, best_ask: .42,
+          contract_metadata: { title: `Synthetic BTC above ${strike}`, ruleText: 'Synthetic exact UTC closing-price rule.', expiresAt: expiry.toISOString() } })) } } };
+  };
+  const reference = await prisma.impliedDistributionSnapshot.create({ data: make(before, 100) });
+  const current = await prisma.impliedDistributionSnapshot.create({ data: make(now, 105) });
+  const identity = predictionIdentity(current.fitDiagnostics, expiry)!;
+  assert.ok(identity);
+  assert.equal(identity, predictionIdentity(reference.fitDiagnostics, expiry));
+  const input = { source: 'polymarket', expires_at: expiry.toISOString(), settlement_reference: identity, model_version: model,
+    threshold: 100, operator: 'gt', reference_cutoff: new Date(before).toISOString(), current_cutoff: new Date(now).toISOString() };
+  const late = make(now + 500, 150); late.recordedAt = new Date(now + 1000);
+  await prisma.impliedDistributionSnapshot.create({ data: late });
+  const result = await request('POST', '/comparisons', input);
+  assert.equal(result.statusCode, 200, result.body);
+  const comparison = result.json().data;
+  assert.equal(comparison.status, 'eligible');
+  assert.equal(comparison.current.snapshot.id, current.id);
+  assert.ok(comparison.change_pp > 0);
+  assert.match(comparison.note, /Polymarket market-implied/);
+  assert.equal(comparison.current.context.atm_iv, null);
+  assert.equal((await request('POST', '/comparisons', input, free)).statusCode, 403);
+  const { reference_cutoff: _ref, current_cutoff: as_of, ...scope } = input;
+  const history = await request('POST', '/history', { ...scope, as_of, from: new Date(now - 2 * 3600000).toISOString(), interval_minutes: 60 });
+  assert.equal(history.statusCode, 200, history.body);
+  assert.equal(history.json().data.eligible_points, 2);
+  assert.equal(history.json().data.points[0].probability, null);
+  assert.equal(history.json().data.points[2].snapshot_id, current.id);
+  assert.equal((await request('POST', '/cross-venue', { ...scope, as_of })).statusCode, 400);
+  assert.equal((await request('POST', '/percentiles', { ...scope, as_of })).statusCode, 400);
+
+  await prisma.impliedDistributionSnapshot.create({ data: make(before + 900001, 102) });
+  const events = await request('POST', '/events', { ...scope, as_of, event_at: new Date(before + 1).toISOString(), event_name: 'Synthetic event' });
+  assert.equal(events.statusCode, 200, events.body);
+  assert.equal(events.json().data.windows[0].status, 'eligible');
+  assert.equal(events.json().data.windows.at(-1).status, 'pending');
+  const saved = await request('POST', '/findings', input);
+  assert.equal(saved.statusCode, 201, saved.body);
+  const packet = saved.json().data;
+  assert.equal(verifyFindingArithmetic(packet).probabilities_checked, 2);
+  const outsider = `${run}-prediction-outsider`;
+  const outsiderRow = await prisma.apiKey.create({ data: { keyHash: createHash('sha256').update(outsider).digest('hex'), label: run, tier: 'PRO', rateLimitPerMin: 500 } });
+  owners.push(outsiderRow.id);
+  assert.equal((await request('GET', `/findings/${packet.id}`, undefined, outsider)).statusCode, 404);
+  for (const format of ['csv', 'markdown', 'json']) assert.equal((await request('GET', `/findings/${packet.id}/export?format=${format}`)).statusCode, 200);
+  const stale = await request('POST', '/comparisons', { ...input, reference_cutoff: new Date(before + 240000).toISOString() });
+  assert.ok(stale.json().data.reference.reasons.includes('stale'));
+  const changed = make(now + 600, 105); changed.recordedAt = new Date(now - 100);
+  changed.fitDiagnostics.inputProvenance.constraints[0]!.contract_metadata.ruleText = 'Changed settlement rule';
+  await prisma.impliedDistributionSnapshot.create({ data: changed });
+  const mismatch = (await request('POST', '/comparisons', input)).json().data;
+  assert.equal(mismatch.current.probability, null);
+  assert.ok(mismatch.current.reasons.includes('snapshot_identity_mismatch'));
+  assert.equal((await request('GET', `/findings/${packet.id}`)).json().data.comparison.change_pp, packet.comparison.change_pp);
 });

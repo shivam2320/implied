@@ -5,6 +5,9 @@ import { runAllAnalytics, publishRegimeIfChanged } from '../../analytics/analyti
 import { runSentimentCoreCycle } from '../../modules/insights/sentimentCore.service.js';
 import { evaluatePendingFits, evaluatePendingLevels } from '../../modules/insights/modelHealth.service.js';
 import { runNarratives } from '../../analytics/narrative.engine.js';
+import { analyticsQueue, JOB } from '../queues.js';
+import { config } from '../../config/index.js';
+import { checkStorageBudget, pruneHistory } from '../../lib/retention.js';
 
 /**
  * Processes analytics jobs. Each job runs the full derived-intelligence pipeline:
@@ -15,20 +18,25 @@ import { runNarratives } from '../../analytics/narrative.engine.js';
  *
  * Run as a single-flight worker so analytics never overlap and double-write.
  */
-export function createAnalyticsWorker(): Worker {
+export async function createAnalyticsWorker(): Promise<Worker> {
+  await analyticsQueue.setGlobalConcurrency(1);
   const worker = new Worker(
     QUEUE_NAMES.analytics,
-    async () => {
-      const assets = await runAllAnalytics();
-      const narratives = await runNarratives();
-      await publishRegimeIfChanged();
+    async job => {
+      if (job.name === JOB.pruneHistory) return config.retention.enabled ? pruneHistory(new Date(), true) : null;
+      await checkStorageBudget();
+      const assets = config.researchOnly ? 0 : await runAllAnalytics();
+      const narratives = config.researchOnly ? [] : await runNarratives();
+      if (!config.researchOnly) await publishRegimeIfChanged();
       // Exact-settlement distribution core (including raw fit diagnostics) —
       // isolated so a failure here never affects the classic analytics pipeline.
       try {
         await runSentimentCoreCycle();
         // Score any fits + declared levels whose horizon has now elapsed.
-        await evaluatePendingFits();
-        await evaluatePendingLevels();
+        if (!config.researchOnly) {
+          await evaluatePendingFits();
+          await evaluatePendingLevels();
+        }
       } catch (err) {
         logger.error({ err }, 'sentiment-core cycle failed (non-fatal)');
       }
@@ -44,6 +52,7 @@ export function createAnalyticsWorker(): Worker {
   );
 
   worker.on('failed', (job, err) => logger.error({ jobId: job?.id, err }, 'analytics job failed'));
+  worker.on('error', err => logger.error({ err }, 'analytics worker connection error'));
   worker.on('completed', (job) => logger.debug({ jobId: job.id }, 'analytics job completed'));
   return worker;
 }

@@ -34,8 +34,14 @@ artifacts/api-acceptance/
 !test/research.test.ts
 !test/overview.test.ts
 !test/exploration.test.ts
+!test/terminalDiscovery.test.ts
 !docs/research-findings.md
 !docs/research-exploration.md
+!docs/backend-production-audit.md
+!docs/lean-production.md
+!test/authActivity.test.ts
+!test/backpressure.test.ts
+deploy/*.env
 !docs/paid-pilot.md
 !.agents/skills/frontend-design/SKILL.md
 !dashboard/test/densityPrimitive.test.ts

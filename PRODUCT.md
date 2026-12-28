@@ -59,6 +59,7 @@ and data-use rights before billing.
 - Overview, Repricing and Findings are the primary research destinations.
 - Overview leads with matched distributions, central implied ranges, fixed-level probability movers and an evidence-derived brief; volatility is supporting context.
 - Historical research adds fixed-outcome probability paths, settlement-gated venue overlays, tenor-matched IV/skew percentiles and user-timestamped event studies. See [exploration methodology](docs/research-exploration.md).
+- Polymarket has the same core research loop: fixed-price history, two-cutoff repricing, event studies, recorded quote/rule inspection, frozen findings and note/CSV/JSON exports. Historical comparisons require an unchanged contract set and model; they do not establish options/prediction-market settlement equivalence.
 - Red/green communicate meaningful market movement, not decoration.
 - Preserve explicit unavailable states and clearly label illustrative data.
 - Finish locally first; hosting and commercial acceptance are separate gates.

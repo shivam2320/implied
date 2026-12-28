@@ -81,7 +81,8 @@ test('input validation, complement and threshold extrapolation are explicit', ()
   assert.throws(() => checkResearchTimes({ ...fixture.input, current_cutoff: fixture.input.reference_cutoff }));
   assert.throws(() => checkResearchTimes({ ...fixture.input, current_cutoff: new Date(Date.now() + 10000).toISOString() }));
   assert.equal(researchInput.safeParse({ ...fixture.input, threshold: Infinity }).success, false);
-  assert.equal(researchInput.safeParse({ ...fixture.input, source: 'polymarket' }).success, false);
+  assert.equal(researchInput.safeParse({ ...fixture.input, source: 'polymarket' }).success, true);
+  assert.equal(researchInput.safeParse({ ...fixture.input, source: 'unsupported' }).success, false);
   const above = researchRead({ ...fixture.input, operator: 'gt' }, fixture.input.current_cutoff, fixture.current);
   assert.ok(Math.abs(above.probability! + comparison().current.probability! - 1) < 1e-12);
   const tail = researchRead({ ...fixture.input, threshold: 1000 }, fixture.input.current_cutoff, fixture.current);

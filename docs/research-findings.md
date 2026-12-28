@@ -5,6 +5,11 @@ fixed threshold and settlement within the selected venue, two explicit UTC
 reporting cutoffs. Overview, Repricing and Findings integrate this workflow;
 saved questions remain deferred.
 
+Polymarket also supports comparisons, history, event studies and frozen Findings.
+Its historical identity fixes the exact recorded contract set and resolution rules;
+see [Polymarket methodology](research-exploration.md#polymarket-research). It does
+not participate in options IV/skew, cross-venue overlays or the options overview.
+
 The venue selector preserves source identity through comparison and frozen
 evidence. Venues without recorded eligible observations show unavailable states.
 The distribution chart supports price inspection, above/below and between/outside
@@ -51,7 +56,7 @@ identities using existing distribution APIs. Examples do not assert data coverag
 
 ### Overview intelligence
 
-`POST /overview` accepts the same identity and cutoffs as `/comparisons`, omitting
+`POST /overview` accepts an options-source identity and cutoffs as in `/comparisons`, omitting
 `threshold` and `operator`. It reads one snapshot pair under the existing reporting
 policy, then derives every probability and range from that pair.
 

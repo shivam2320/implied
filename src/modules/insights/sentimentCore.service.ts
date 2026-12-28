@@ -36,6 +36,7 @@ import { publishEvent } from '../../realtime/eventBus.js';
 import { RealtimeEvents } from '../../types/domain.js';
 import { IMPLIED_MODEL_VERSION } from '../../analytics/sentimentCore/config.js';
 import { isFreshObservation } from './freshness.js';
+import { config } from '../../config/index.js';
 
 const STATE_KEY = 'sentcore:state';
 const OUT_TTL_SEC = 600;
@@ -119,7 +120,7 @@ function buildReaders(
 export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
   const nowMs = Date.now();
   const assetsRows = await prisma.market.findMany({
-    where: { asset: { not: null }, status: 'OPEN' },
+    where: { asset: config.researchOnly ? 'BTC' : { not: null }, status: 'OPEN' },
     distinct: ['asset'],
     select: { asset: true },
   });
@@ -135,7 +136,8 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
   const since = new Date(nowMs - REALIZED_VOL_DAYS * 86_400_000);
   const ticks = await prisma.priceTick.findMany({
     where: { asset: { in: assets }, at: { gte: since, lte: new Date(nowMs) } },
-    orderBy: { at: 'asc' },
+    orderBy: { at: config.researchOnly ? 'desc' : 'asc' },
+    ...(config.researchOnly ? { take: 1 } : {}),
     select: { asset: true, price: true, source: true, at: true },
   });
   const ticksByAsset = new Map<string, Array<{ at: Date; price: number }>>();
@@ -161,8 +163,15 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
   }
 
   let state = await loadState();
+  if (config.researchOnly) state = { ...state, assets: state.assets.BTC ? { BTC: state.assets.BTC } : {} };
 
   const { spotReader, volReader, realizedVolReader } = buildReaders(spotByAsset, ticksByAsset);
+  if (config.researchOnly) {
+    // Same sum of squared adjacent log returns as realizedVolFromTicks, computed
+    // in Postgres instead of transferring/sorting a month of ticks every cycle.
+    const volatility = await realizedVolFromStoredTicks('BTC', new Date(nowMs));
+    realizedVolReader.realizedVol = () => volatility;
+  }
 
   let processed = 0;
   for (const asset of assets) {
@@ -194,7 +203,9 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
       await persistImpliedDistributions(snapshot, nowMs);
       await redis.set(outKey(asset), JSON.stringify(snapshot), 'EX', OUT_TTL_SEC);
       // Durably capture each fit + declared levels for the live monitor (non-fatal).
-      try { await captureModelFits(snapshot, nowMs); await captureLevelEvals(snapshot, nowMs); } catch (err) { logger.warn({ err, asset }, 'model-health capture failed'); }
+      if (!config.researchOnly) {
+        try { await captureModelFits(snapshot, nowMs); await captureLevelEvals(snapshot, nowMs); } catch (err) { logger.warn({ err, asset }, 'model-health capture failed'); }
+      }
       // Realtime is an invalidation hint, never a parallel metric payload. Emit
       // only after the canonical durable fit and cache are both available.
       await publishEvent(RealtimeEvents.MeasurementsUpdated, {
@@ -213,6 +224,21 @@ export async function runSentimentCoreCycle(): Promise<{ assets: number }> {
   await saveState(state);
   logger.info({ assets: processed }, 'sentiment-core cycle complete');
   return { assets: processed };
+}
+
+export async function realizedVolFromStoredTicks(asset: string, asOf: Date): Promise<number | null> {
+  const since = new Date(asOf.getTime() - REALIZED_VOL_DAYS * 86_400_000);
+  const [rv] = await prisma.$queryRaw<{ volatility: number | null }[]>`
+    WITH prices AS (
+      SELECT "at", "price", lag("price") OVER (ORDER BY "at") AS previous
+      FROM "PriceTick" WHERE "asset" = ${asset} AND "price" > 0
+        AND "at" >= ${since} AND "at" <= ${asOf}
+    )
+    SELECT CASE WHEN count(*) >= 3 AND max("at") > min("at")
+      THEN sqrt(sum(power(ln("price" / previous), 2)) /
+        (extract(epoch FROM max("at") - min("at")) / 31557600.0))
+      ELSE NULL END::double precision AS volatility FROM prices`;
+  return rv?.volatility ?? null;
 }
 
 export async function getDebiasHealth(): Promise<unknown> {
@@ -237,6 +263,8 @@ export async function getSentimentCore(asset: string, seriesId?: string): Promis
   } catch (err) {
     logger.warn({ err, asset }, 'sentiment-core: cache read failed, computing live');
   }
+  // Request bursts must never trigger fitting on the small API instance.
+  if (config.researchOnly) return null;
   return selectSeries(await computeReadOnly(asset), seriesId);
 }
 

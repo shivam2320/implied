@@ -10,6 +10,7 @@ import { normalizeBatch } from './normalizer.js';
 import { fetchSpotPrices } from './price.client.js';
 import { syncHoldersBatch } from './holders.sync.js';
 import { fetchOfficialReferencePrices, hydrateBarrierPathStates, hydrateCapturedChainlinkReferences } from './referencePrice.client.js';
+import { config } from '../config/index.js';
 
 // Only snapshot when probability moved materially — keeps the time-series dense
 // with signal and sparse with noise. (Volume is not a snapshot gate: low-volume
@@ -35,7 +36,11 @@ export async function runIngestionCycle(): Promise<IngestionStats> {
   const source = getMarketSource();
 
   const raw = await source.fetchMarkets();
-  const normalized = normalizeBatch(raw);
+  // BTC research uses terminal ladders only; barrier/reference collectors and
+  // unrelated assets must not incur book requests or database writes.
+  const normalized = normalizeBatch(raw).filter(m => !config.researchOnly ||
+    m.asset === 'BTC' && (m.structure.kind === 'PRICE_RANGE' ||
+      m.structure.kind === 'HIT_PRICE' && m.structure.basis === 'terminal'));
   const clobBooks = await fetchClobBooks(normalized);
   for (const market of normalized) {
     const book = market.clobTokenId ? clobBooks.get(market.clobTokenId) : null;
@@ -67,7 +72,7 @@ export async function runIngestionCycle(): Promise<IngestionStats> {
 
   // Process sequentially-ish in chunks to bound DB concurrency. Markets are
   // independent, so we batch with Promise.all over slices.
-  const CHUNK = 25;
+  const CHUNK = config.researchOnly ? 4 : 25;
   for (let i = 0; i < normalized.length; i += CHUNK) {
     const slice = normalized.slice(i, i + CHUNK);
     const results = await Promise.all(slice.map((m) => upsertOne(m)));
@@ -107,6 +112,7 @@ export async function runIngestionCycle(): Promise<IngestionStats> {
   // that feeds smart-money + confidence. Isolated so a holders-service hiccup
   // never fails an ingestion cycle.
   try {
+    if (!config.researchOnly)
     await syncHoldersBatch();
   } catch (err) {
     logger.warn({ err: (err as Error).message }, 'holder sync batch failed');
@@ -247,7 +253,7 @@ async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
       Math.abs((m.depthWithin1cUsd ?? 0) - (existing.depthWithin1cUsd ?? 0)) >= 100);
 
   let snapshotWritten = false;
-  if (m.rawProbability != null && (probMoved || quoteMoved || existing == null)) {
+  if (!config.researchOnly && m.rawProbability != null && (probMoved || quoteMoved || existing == null)) {
     await prisma.marketSnapshot.create({
       data: {
         marketId: market.id,
@@ -266,7 +272,7 @@ async function upsertOne(m: NormalizedMarket): Promise<UpsertResult> {
   // independently of the sparse MarketSnapshot movement gate.
   let quoteObservationWritten = false;
   if (
-    m.clobTokenId && m.bestBid != null && m.bestAsk != null && m.bestBid < m.bestAsk &&
+    !config.researchOnly && m.clobTokenId && m.bestBid != null && m.bestAsk != null && m.bestBid < m.bestAsk &&
     m.bookUpdatedAt && m.bookReceivedAt && m.bookObservedAtSource &&
     m.bidDepthWithin1cUsd != null && m.askDepthWithin1cUsd != null && m.depthWithin1cUsd != null
   ) {
