@@ -22,7 +22,7 @@ const prefix = `options-test-${randomUUID()}`;
 Object.assign(QUEUE_NAMES, { options: `${prefix}-options`, analytics: `${prefix}-analytics`, ingestion: `${prefix}-ingestion` });
 const { config } = await import('../src/config/index.js');
 const { optionsQueue, analyticsQueue, ingestionQueue, JOB, enqueueOptions, closeQueues } = await import('../src/queue/queues.js');
-const { registerOptionsSchedule } = await import('../src/queue/scheduler.js');
+const { registerOptionsSchedule, registerSchedules } = await import('../src/queue/scheduler.js');
 const { createOptionsWorker } = await import('../src/queue/workers/options.worker.js');
 const { createAnalyticsWorker } = await import('../src/queue/workers/analytics.worker.js');
 const { OptionsExchangeClient } = await import('../src/options/exchanges.js');
@@ -88,6 +88,7 @@ test('options schedule is singular, updates cadence, and is removed when disable
 
 test('startup enqueue is options-only and retains retry/backoff defaults', { timeout: 10_000 }, async () => {
   await enqueueOptions();
+  await enqueueOptions();
   const jobs = await optionsQueue.getJobs(['waiting']);
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0]!.name, JOB.collectOptions);
@@ -97,12 +98,34 @@ test('startup enqueue is options-only and retains retry/backoff defaults', { tim
   await optionsQueue.drain(true);
 });
 
+test('all schedules replace legacy cadence without accumulating repeat work', async () => {
+  const original = config.ingestion.pollIntervalMs;
+  try {
+    await ingestionQueue.add(JOB.pollMarkets, {}, { repeat: { every: 123456 }, jobId: 'repeat:poll-markets' });
+    await registerSchedules();
+    await registerSchedules();
+    assert.equal(await ingestionQueue.getJobSchedulersCount(), 1);
+    assert.equal(await analyticsQueue.getJobSchedulersCount(), 1);
+    config.ingestion.pollIntervalMs = original * 2;
+    await registerSchedules();
+    const schedules = await ingestionQueue.getJobSchedulers();
+    assert.equal(schedules.length, 1);
+    assert.equal(Number(schedules[0]!.every), original * 2);
+  } finally {
+    config.ingestion.pollIntervalMs = original;
+    for (const queue of [optionsQueue, ingestionQueue, analyticsQueue]) {
+      for (const schedule of await queue.getJobSchedulers()) await queue.removeJobScheduler(schedule.key);
+      await queue.drain(true);
+    }
+  }
+});
+
 test('prediction analytics failure does not prevent the real options worker from collecting', { timeout: 10_000 }, async () => {
   const findMarkets = prisma.market.findMany;
   prisma.market.findMany = (async () => { throw new Error('prediction analytics unavailable'); }) as typeof findMarkets;
   let collections = 0;
   const feed = mock.method(OptionsExchangeClient.prototype, 'deribit', async () => { collections++; return []; });
-  const analyticsWorker = createAnalyticsWorker();
+  const analyticsWorker = await createAnalyticsWorker();
   const optionsWorker = await createOptionsWorker();
   workers.push(analyticsWorker, optionsWorker);
   try {

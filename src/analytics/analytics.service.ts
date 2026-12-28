@@ -76,7 +76,7 @@ export async function loadAssetMarketSet(asset: string): Promise<AssetMarketSet>
       expiresAt: true,
       snapshots: {
         where: { capturedAt: { gte: since } },
-        orderBy: { capturedAt: 'asc' },
+        orderBy: { capturedAt: 'desc' },
         select: { probability: true, capturedAt: true },
         take: MAX_SERIES_POINTS,
       },
@@ -86,7 +86,7 @@ export async function loadAssetMarketSet(asset: string): Promise<AssetMarketSet>
   const views: MarketView[] = markets
     .filter((m) => m.rawProbability != null && !isIntradayCandle(m.title))
     .map((m) => {
-      const series: SeriesPoint[] = m.snapshots.map((s) => ({
+       const series: SeriesPoint[] = m.snapshots.reverse().map((s) => ({
         t: s.capturedAt.getTime(),
         p: s.probability,
       }));
@@ -106,11 +106,11 @@ export async function loadAssetMarketSet(asset: string): Promise<AssetMarketSet>
 
   const spotTicks = await prisma.priceTick.findMany({
     where: { asset, at: { gte: since } },
-    orderBy: { at: 'asc' },
+    orderBy: { at: 'desc' },
     select: { price: true, at: true },
     take: MAX_SERIES_POINTS,
   });
-  const spotSeries = spotTicks.map((t) => ({ t: t.at.getTime(), price: t.price }));
+  const spotSeries = spotTicks.reverse().map((t) => ({ t: t.at.getTime(), price: t.price }));
   let spot = spotSeries.length ? spotSeries[spotSeries.length - 1]!.price : null;
   // Fall back to the latest tick regardless of age so spot-dependent engines
   // (skew, tail risk, levels) still work when no ingestion happened in the window.

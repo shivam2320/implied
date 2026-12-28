@@ -11,8 +11,8 @@ import type { OptionChain } from '../src/options/types.js';
 
 test('options API validates source/expiry and scopes reads by source, model, asset and settlement', async () => {
   const reads: any[] = [];
-  const find = prisma.optionsDistributionSnapshot.findMany;
-  prisma.optionsDistributionSnapshot.findMany = (async (args: any) => { reads.push(args); return []; }) as typeof find;
+  const find = prisma.$queryRaw;
+  prisma.$queryRaw = (async (args: any) => { reads.push(args); return []; }) as typeof find;
   const app = Fastify();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
@@ -26,16 +26,16 @@ test('options API validates source/expiry and scopes reads by source, model, ass
     assert.equal(response.statusCode, 200, response.body);
     assert.deepEqual(response.json().data.distributions, []);
     assert.equal(response.json().data.availability, 'unavailable');
-    assert.equal(reads[0].where.asset, 'BTC');
-    assert.equal(reads[0].where.source, 'deribit');
-    assert.equal(reads[0].where.modelVersion, OPTIONS_MODEL_VERSION);
-    assert.equal(reads[0].where.expiresAt.equals.toISOString(), expiry);
-    assert.deepEqual(reads[0].distinct, ['source', 'expiresAt', 'settlementReference']);
+    assert.ok(reads[0].values.includes('BTC'));
+    assert.ok(reads[0].values.includes('deribit'));
+    assert.ok(reads[0].values.includes(OPTIONS_MODEL_VERSION));
+    assert.ok(reads[0].values.some((v: unknown) => v instanceof Date && v.toISOString() === expiry));
+    assert.match(reads[0].sql, /DISTINCT ON/);
     assert.equal((await app.inject('/v1/assets/BTC/options-distributions?source=derive')).statusCode, 200);
-    assert.equal(reads[1].where.source, 'derive');
+    assert.ok(reads[1].values.includes('derive'));
     assert.equal((await app.inject('/v1/assets/BTC/options-distributions?source=paradex')).statusCode, 200);
-    assert.equal(reads[2].where.source, 'paradex');
-  } finally { prisma.optionsDistributionSnapshot.findMany = find; await app.close(); }
+    assert.ok(reads[2].values.includes('paradex'));
+  } finally { prisma.$queryRaw = find; await app.close(); }
 });
 
 test('a Deribit outage still allows Delta fits to be persisted with source identity', async () => {

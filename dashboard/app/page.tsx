@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import LandingPage from '@/components/landing/LandingPage';
 
-const title = 'Implied · A quantitative perspective on crypto markets';
-const description = 'Probability, volatility and market structure. Explore Implied’s models and connect with the team.';
+const title = 'Implied | Market-implied intelligence';
+const description = 'Research how risk is priced in prediction markets and across options exchanges. Inspect market-implied probabilities and the evidence behind your next research note.';
 
 export const metadata: Metadata = {
   title,

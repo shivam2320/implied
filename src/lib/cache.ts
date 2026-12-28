@@ -39,9 +39,8 @@ export function hashParams(obj: Record<string, unknown>): string {
 
 export async function invalidate(prefix: string): Promise<void> {
   const stream = redis.scanStream({ match: `${prefix}*`, count: 200 });
-  const pipeline = redis.pipeline();
   for await (const keys of stream) {
-    for (const k of keys as string[]) pipeline.del(k);
+    // Bound client memory and let Redis reclaim large values off its main thread.
+    if (keys.length) await redis.unlink(...keys as string[]);
   }
-  await pipeline.exec();
 }

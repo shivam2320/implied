@@ -8,29 +8,61 @@ web
 
 ## Users and purpose
 
-Institutional research, quantitative and risk teams investigating crypto market pricing, plus trading terminals licensing distribution data for their own charts. The dashboard supports research; the API supplies reproducible data and historical observations.
+First user: a derivatives analyst at a crypto research desk publishing recurring
+BTC commentary. Buyer: the head of research. Implied helps prepare and verify the
+numbers in a research note.
 
 ## Positioning
 
-Implied is an institutional market-implied probability data and intelligence provider. Probability, distributions, volatility, options and market structure form one identity. Outputs are descriptive measurements with provenance and limitations, not trading recommendations or demonstrated forecasting edge.
+**See how Bitcoin risk is being repriced.**
 
-Shape is a separate trading-terminal brand. Implied supplies distribution data to Shape or other terminals through an explicit interface. Trading screens and execution-related code currently present in this repository are prototype work; their relocation is deferred, not authorized by this product brief.
+Track the same price level and expiry over time, inspect the underlying market
+data and export the numbers behind your next research note.
 
-The next commercial direction is licensing distributions on partners' existing price charts. Start with a data API and one real partner integration; package a reusable SDK only after integration experience establishes the need. No external terminal partner has been identified as of 19 December 2026.
+Start with BTC on Deribit, subject to usable coverage at the desk's reporting
+cutoffs. Options-implied probabilities describe risk-neutral pricing, not
+calibrated forecasts or trading recommendations. Context is descriptive; a
+probability change alone does not establish its cause.
 
-## Capabilities and evidence
+Commercial order: research workspace first; historical API packaging when repeated
+exports establish demand; terminal integration when a partner commits engineering
+time and a paid rollout. Existing chart overlays remain supporting visualizations.
 
-The Next.js dashboard includes BTC probability intelligence, historical comparisons, research questions, and separate prediction-market/options exploration. Options collection includes Deribit and Delta for configured BTC/ETH assets, plus BTC-only Derive and Paradex adapters. Adapter presence does not establish usable live coverage. The historical intelligence API is BTC-only.
+Shape is the separate trading brand. Preserve existing trading prototype code;
+keep its navigation separate from Implied's primary research workflow.
 
-Options distributions are risk-neutral pricing measures, not real-world forecasts. Prediction-market contracts have their own settlement semantics; terminal calculations exclude unusable or path-dependent fits. Cross-source comparisons require verified compatible settlements. Density height is not interval probability.
+## Current workflow
 
-The current candle chart and distribution curve are separate visualizations; a price-axis-aligned terminal overlay and external integration contract remain development work. Landing options metrics remain example data. Customer payments, hosted readiness, predictive edge and redistribution rights have not been established by the capability review.
+Compare a fixed outcome at two UTC cutoffs → inspect probability, spot and
+volatility context → save a frozen finding → export note/CSV/JSON → independently
+reproduce the probability calculation. Both snapshot identities, observation and
+recording times, quality and model evidence accompany the finding.
 
-Implementation evidence and verification status: [capability baseline](docs/CAPABILITIES.md). Sequencing and acceptance gates: [roadmap](docs/ROADMAP.md).
+The backend and dashboard implement this workflow locally. Saved-question
+consolidation is deferred; existing monitors are retained. Other source adapters
+are exploratory capabilities, not evidence of continuous usable coverage.
 
-## Confirmed decisions
+## Pilot hypothesis
 
-- Landing at `/`; existing application available at `/dashboard`.
-- Contact destination: https://x.com/implied_live.
-- Preserve the user's black, orange, off-white and fine teal-curve visual reference.
-- Crisp, selective content with a strong visual identity and inspectable work.
+$500 per team for 30 days, up to 20 saved questions when that workflow is ready.
+Qualify five desks and onboard three real questions per team. Proposed demand
+gate: two pay, both use it in three separate weeks, and one renews.
+Measure task time, actual note usage and independent reproduction. These are
+targets, not customer results. Verify hosted access, fresh coverage, recovery
+and data-use rights before billing.
+
+## Design and delivery
+
+- Reuse `/dashboard`; homepage at `/`. Contact: https://x.com/implied_live.
+- Paired warm-dark (`#0D0C09`, `#171510`) and light (`#F2F1EB`, `#FFFFFF`) themes; orange accents.
+- Geist Sans with Mono for evidence identifiers; chart-led hierarchy and quiet, grouped controls.
+- Overview, Repricing and Findings are the primary research destinations.
+- Overview leads with matched distributions, central implied ranges, fixed-level probability movers and an evidence-derived brief; volatility is supporting context.
+- Historical research adds fixed-outcome probability paths, settlement-gated venue overlays, tenor-matched IV/skew percentiles and user-timestamped event studies. See [exploration methodology](docs/research-exploration.md).
+- Polymarket has the same core research loop: fixed-price history, two-cutoff repricing, event studies, recorded quote/rule inspection, frozen findings and note/CSV/JSON exports. Historical comparisons require an unchanged contract set and model; they do not establish options/prediction-market settlement equivalence.
+- Red/green communicate meaningful market movement, not decoration.
+- Preserve explicit unavailable states and clearly label illustrative data.
+- Finish locally first; hosting and commercial acceptance are separate gates.
+
+See [capabilities](docs/CAPABILITIES.md), [roadmap](docs/ROADMAP.md) and
+[research API](docs/research-findings.md).

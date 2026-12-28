@@ -1,4 +1,4 @@
-import type { OptionsDistributionSnapshot } from '@prisma/client';
+import type { OptionsCollectionAttempt, OptionsDistributionSnapshot } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
 import { databaseRead } from './service.js';
@@ -44,6 +44,27 @@ export async function optionsBrief(source: OptionsSource, asOf: string, hours: 1
         reference_note: 'Current snapshot failed validation.', changes: { atm_change_vp: null, put_premium_change_vp: null } };
     }
   }));
+  // Rejected/empty expiries are still listed contracts. Do not silently hide
+  // today's settlement just because it has never produced a usable fit.
+  const attempts = await databaseRead(() => prisma.$queryRaw<OptionsCollectionAttempt[]>`
+    SELECT * FROM (
+      SELECT DISTINCT ON ("expiresAt", "settlementReference", "modelVersion") * FROM "OptionsCollectionAttempt"
+      WHERE asset = 'BTC' AND source = ${source} AND scope = 'expiry'
+        AND "expiresAt" > ${at} AND "settlementReference" IS NOT NULL
+        AND "recordedAt" <= ${at} AND "recordedAt" >= ${new Date(at.getTime() - 86_400_000)}
+      ORDER BY "expiresAt", "settlementReference", "modelVersion", "recordedAt" DESC, id DESC
+    ) latest ORDER BY "expiresAt" LIMIT 50`);
+  const selections = rows.map(row => ({ expires_at: row.expires_at, model_version: row.model_version,
+    settlement_reference: row.settlement_reference, collection_reason: null as string | null }));
+  for (const attempt of attempts) {
+    const existing = selections.find(row => row.expires_at === attempt.expiresAt!.toISOString() &&
+      row.model_version === attempt.modelVersion && row.settlement_reference === attempt.settlementReference);
+    const reason = attempt.status === 'accepted' ? null : attempt.reason ?? attempt.status;
+    if (existing) existing.collection_reason = reason;
+    else selections.push({ expires_at: attempt.expiresAt!.toISOString(), model_version: attempt.modelVersion,
+      settlement_reference: attempt.settlementReference!, collection_reason: reason });
+  }
+  selections.sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
   const comparable = rows.filter((r) => r.changes.atm_change_vp != null).sort((a, b) => Math.abs(b.changes.atm_change_vp!) - Math.abs(a.changes.atm_change_vp!));
   const headlines = [];
   if (comparable[0]) {
@@ -66,7 +87,7 @@ export async function optionsBrief(source: OptionsSource, asOf: string, hours: 1
   });
   return { schema_version: '1', method: VOLATILITY_METHOD, source, as_of: asOf, reference_cutoff: referenceAt.toISOString(), lookback_hours: hours,
     coverage: { expiries: rows.length, fresh_atm: fresh.length, matched_changes: comparable.length, truncated: snapshots.length > 24 },
-    headlines, rows, tenors,
+    headlines, rows, tenors, selections,
     methodology: [
       '7/30-day ATM IV interpolates total variance between bracketing expiries; gap at most 45 days, same model/settlement, observations within 60 seconds. No extrapolation. Reference tenor uses the covered current-expiry cohort at the reference cutoff.',
       'Annualized Black-76 IV from stored USD bid/ask midpoints; ACT/365; stored forward and discount factor. IV values are fractions; changes and put premium are volatility points.',

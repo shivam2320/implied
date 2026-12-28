@@ -1,6 +1,6 @@
 # Implied capability baseline
 
-Reviewed 19 December 2026 against the local working tree, including pre-existing
+Updated 25 December 2026 against the local working tree, including pre-existing
 staged, modified and untracked files. This is the authoritative implementation
 inventory for the [roadmap](ROADMAP.md), not a claim that the inspected tree is
 committed or deployed.
@@ -41,11 +41,17 @@ Existing trading prototype work is preserved; moving it is a deferred decision.
 | Distribution/repricing research | `dashboard/components/IntelligenceWorkspace.tsx`, `DistributionCurve.tsx`, `ProbabilityChanges.tsx` | Historical comparison requires compatible identity and quality |
 | Saved research questions | `src/intelligence/monitors.ts`, `dashboard/components/PilotBoard.tsx` | Up to 20 per owner key; fixed contract/model; in-page checks, not background delivery |
 | Research brief | `src/intelligence/brief.ts`, `dashboard/components/OptionsBrief.tsx` | Descriptive options metrics and historical changes |
+| Research comparison workspace | `dashboard/components/ResearchDesk.tsx`, `src/intelligence/research.*` | Two UTC cutoffs, shared reporting eligibility, matched spot/IV context, private frozen findings and note/CSV/JSON exports; saved questions deferred |
+| Repricing intelligence overview | `src/intelligence/overview.ts`, `dashboard/components/research/MarketIntelligence.tsx` | Selected BTC options venue/settlement; matched density overlay, central 1σ/2σ/3σ-equivalent ranges, four fixed-level movers, explicit historical alternatives, provenance and exact-cutoff handoff |
+| Historical & cross-market research | `src/intelligence/exploration.*`, `dashboard/components/research/ResearchExploration.tsx` | Fixed-outcome sampled history, strict same-settlement cross-venue overlays, daily tenor-matched IV/skew percentiles, researcher-timestamped event studies and evidence exports; no automatic event feed or newly certified live settlement equivalence |
+| Prediction-market workspace | `dashboard/components/research/PredictionMarkets.tsx`, `src/ingestion/polymarket.client.ts` | Polymarket exact-settlement distribution and price/range probes; explicit daily BTC terminal-ladder discovery complements volume-ranked ingestion; canonical fits exclude touch/dip contracts |
+| Prediction-market research | `src/intelligence/predictionResearch.ts`, `dashboard/components/research/PredictionResearch.tsx` | Fixed-contract-set history, exact-cutoff repricing, user-timestamped events, quote/rule inspection and shared frozen Findings with CSV/Markdown/JSON exports; no inferred cross-venue equivalence |
+| Same-day options visibility | `src/intelligence/brief.ts`, `dashboard/components/research/MarketIntelligence.tsx` | Defaults to nearest unexpired settlement, labels today in UTC and includes rejected collection identities with reasons; no invented curves for insufficient quotes |
 | Access controls | `src/plugins/auth.ts`, `entitlements.ts`, `src/app.ts` | Expiring/revocable keys and rate limits; partner-specific packaging remains future work |
 | Operational surfaces | `src/api/system.routes.ts`, `src/intelligence/service.ts`, `monitoring/` | Process/dependency health differs from usable data readiness; hosted operation unverified |
 | Candle chart / density overlay | `dashboard/components/TradingViewPriceChart.tsx`, `dashboard/components/ChartDensity.tsx` | Shared dashboard chart with selected BTC/Deribit snapshot density, versioned contract, linear/log scales and interval probabilities |
 | Trading prototype | `TradeWorkspace.tsx`, `DeriveTrade.tsx`, `ParadexTrade.tsx`, `dashboard/lib/*Execution.ts` | Existing work; not the institutional product commitment or evidence of verified execution |
-| Terminal distribution contract / SDK | Roadmap phase 3 / phase 5 | Planned; no external design partner identified |
+| Terminal distribution contract / SDK | `src/intelligence/overlay.ts`, `docs/terminal-reference.md` | Local versioned contract implemented; SDK and external partner acceptance deferred to demand |
 
 ## Source and asset coverage
 
@@ -73,6 +79,7 @@ reference. The principal product families are:
 | Collection audit | `/assets/:asset/options-collection`; source/exact-expiry/scope filters and bounded recent results |
 | BTC historical intelligence | `/intelligence/BTC/series`, `/status`, `/distributions`, `/distributions/:id`, `/distributions/:id/probability`, `/comparison` (all relative to `/intelligence/BTC`) |
 | Research brief | `/intelligence/BTC/brief` |
+| Research findings and exploration | `/intelligence/BTC/research/overview`, `/comparisons`, `/history`, `/cross-venue`, `/percentiles`, `/events`, `/findings`, `/findings/:id`, `/findings/:id/export` |
 | Saved questions | `GET/POST /pilot/monitors`, `DELETE /pilot/monitors/:id`, `POST /pilot/monitors/:id/reset` |
 | Trading prototype | `/intelligence/BTC/candles`, `/intelligence/BTC/trade`; separate Next.js proxy handlers under `dashboard/app/api/` |
 | Operations | Unversioned `/health`, `/ready`, `/metrics`, `/docs`, `/system/ingest`, `/system/recompute`; model-health and production-health insights |

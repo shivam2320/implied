@@ -1,6 +1,7 @@
 import { Queue } from 'bullmq';
 import { bullConnection, QUEUE_NAMES } from './connection.js';
 import { config } from '../config/index.js';
+import { logger } from '../lib/logger.js';
 
 /**
  * Queue handles + enqueue helpers. The API process can enqueue ad-hoc jobs
@@ -29,24 +30,27 @@ export const optionsQueue = new Queue(QUEUE_NAMES.options, {
   connection: bullConnection,
   defaultJobOptions,
 });
+for (const queue of [ingestionQueue, analyticsQueue, optionsQueue])
+  queue.on('error', err => logger.error({ err, queue: queue.name }, 'queue connection error'));
 
 export const JOB = {
   pollMarkets: 'poll-markets',
   computeAnalytics: 'compute-analytics',
   collectOptions: 'collect-options',
+  pruneHistory: 'prune-history',
 } as const;
 
 export async function enqueueIngestion(): Promise<void> {
-  await ingestionQueue.add(JOB.pollMarkets, {}, { jobId: `ingest-${Date.now()}` });
+  await ingestionQueue.add(JOB.pollMarkets, {}, { deduplication: { id: 'manual-ingestion' } });
 }
 
 export async function enqueueAnalytics(): Promise<void> {
-  await analyticsQueue.add(JOB.computeAnalytics, {}, { jobId: `analytics-${Date.now()}` });
+  await analyticsQueue.add(JOB.computeAnalytics, {}, { deduplication: { id: 'manual-analytics' } });
 }
 
 export async function enqueueOptions(): Promise<void> {
   if (!config.options.enabled) return;
-  await optionsQueue.add(JOB.collectOptions, {}, { jobId: `options-${Date.now()}` });
+  await optionsQueue.add(JOB.collectOptions, {}, { deduplication: { id: 'manual-options' } });
 }
 
 export async function closeQueues(): Promise<void> {

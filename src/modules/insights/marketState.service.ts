@@ -1,5 +1,6 @@
 import type { ImpliedDistributionSnapshot } from '@prisma/client';
 import { terminalEligibility } from '../../analytics/sentimentCore/terminalEligibility.js';
+import { predictionIdentity } from '../../intelligence/predictionIdentity.js';
 import { prisma } from '../../lib/prisma.js';
 import { NotFoundError } from '../../lib/errors.js';
 import { cached } from '../../lib/cache.js';
@@ -478,6 +479,8 @@ export async function getDashboardBundle(asset: string, selector: ExactSeriesSel
     contract_version: DASHBOARD_CONTRACT_VERSION,
     metric_registry: DASHBOARD_METRICS,
     scope: { kind: 'exact_settlement', asset, series_id: seriesId, expires_at: row.expiresAt!.toISOString(), model_version: row.modelVersion },
+    checked_at: new Date().toISOString(),
+    research_identity: predictionIdentity(row.fitDiagnostics, row.expiresAt),
     as_of: row.observedAt.toISOString(),
     availability: {
       status: eligibility.usable ? 'available' : 'unavailable',

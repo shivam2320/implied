@@ -2,42 +2,35 @@ import closeWithGrace from 'close-with-grace';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { closeRedis } from '../lib/redis.js';
-import { startEventSubscriber } from '../realtime/eventBus.js';
 import { createIngestionWorker } from './workers/ingestion.worker.js';
 import { createAnalyticsWorker } from './workers/analytics.worker.js';
 import { createOptionsWorker } from './workers/options.worker.js';
 import { registerSchedules } from './scheduler.js';
-import { closeQueues, enqueueIngestion, enqueueAnalytics, enqueueOptions } from './queues.js';
+import { closeQueues } from './queues.js';
 import { startChainlinkTwapCollector } from '../ingestion/chainlinkTwap.collector.js';
+import { config } from '../config/index.js';
 
 /**
- * Worker process entrypoint. Runs the BullMQ workers + the scheduler. In a
- * horizontally-scaled deployment you run N of these; BullMQ distributes jobs and
- * the repeatable-job dedup keeps the schedule singular.
+ * Worker process entrypoint. Runs the BullMQ workers + the scheduler.
+ * Queue cycles are globally single-flight. Keep one worker initially; extra
+ * replicas must disable CHAINLINK_TWAP_ENABLED to avoid duplicate RTDS collectors.
  */
 async function main(): Promise<void> {
-  startEventSubscriber();
-  const chainlinkTwapCollector = startChainlinkTwapCollector();
+  const chainlinkTwapCollector = config.ingestion.chainlinkTwapEnabled ? startChainlinkTwapCollector() : null;
 
-  const ingestionWorker = createIngestionWorker();
-  const analyticsWorker = createAnalyticsWorker();
+  const ingestionWorker = await createIngestionWorker();
+  const analyticsWorker = await createAnalyticsWorker();
   const optionsWorker = await createOptionsWorker();
 
   await registerSchedules();
 
-  // Options have their own immediate cycle; prediction analytics follow ingestion.
-  await enqueueOptions();
-  await enqueueIngestion();
-  const initialAnalytics = setTimeout(() => {
-    enqueueAnalytics().catch((err) => logger.error({ err }, 'initial analytics enqueue failed'));
-  }, 3_000);
+  // Schedulers provide initial work; restarting a replica must not add full cycles.
 
   logger.info('implied worker started');
 
-  closeWithGrace({ delay: 10_000 }, async () => {
+  closeWithGrace({ delay: 60_000 }, async () => {
     logger.info('shutting down worker...');
-    clearTimeout(initialAnalytics);
-    chainlinkTwapCollector.close();
+    chainlinkTwapCollector?.close();
     await Promise.allSettled([ingestionWorker.close(), analyticsWorker.close(), optionsWorker.close()]);
     await closeQueues();
     await prisma.$disconnect();

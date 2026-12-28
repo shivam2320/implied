@@ -1,6 +1,10 @@
 import type { SpotReference } from './referencePrice.js';
 
-export type OptionsSource = 'paradex' | 'derive' | 'deribit' | 'delta-india' | 'delta-global';
+export const OPTIONS_SOURCES = ['deribit', 'derive', 'paradex', 'delta-india', 'delta-global'] as const;
+export type OptionsSource = typeof OPTIONS_SOURCES[number];
+export const OPTIONS_SOURCE_NAMES: Record<OptionsSource, string> = {
+  deribit: 'Deribit', derive: 'Derive', paradex: 'Paradex', 'delta-india': 'Delta India', 'delta-global': 'Delta Global',
+};
 
 /** Premiums are USD per one unit of underlying, regardless of contract size. */
 export interface OptionQuote {

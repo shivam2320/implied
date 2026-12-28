@@ -1,5 +1,5 @@
-import Dashboard from '@/components/Dashboard';
+import ResearchWorkspace from '@/components/research/ResearchWorkspace';
 
 export default function DashboardPage() {
-  return <Dashboard />;
+  return <ResearchWorkspace />;
 }

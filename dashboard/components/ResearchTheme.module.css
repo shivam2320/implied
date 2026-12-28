@@ -1,0 +1,6 @@
+.theme button:not(:where([class*="fullChart"] *)),.theme input:not(:where([class*="fullChart"] *)),.theme select:not(:where([class*="fullChart"] *)){border-radius:8px;border-color:#3b3b3b;min-height:38px;background-color:#141414;padding:8px 10px}
+.theme button:not(:where([class*="fullChart"] *)):hover:not(:disabled){background-color:#24313b;border-color:#587184}
+.theme button:not(:where([class*="fullChart"] *))[aria-pressed=true]{border-color:#587184;color:var(--accent);background-color:#202d37}
+.theme td,.theme dd,.theme pre,.theme code{font-family:var(--font-geist-mono),monospace}
+.theme ::selection{background:#36566f}
+.theme summary{min-height:46px;padding:12px 0}

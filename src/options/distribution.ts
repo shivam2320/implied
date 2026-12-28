@@ -1,28 +1,14 @@
-import { normalCdf, normalSurvivalStable } from '../analytics/sentimentCore/numeric.js';
+import { normalCdf } from '../analytics/sentimentCore/numeric.js';
 import type { DensityComponent, OptionChain, OptionsDistribution, OptionQuote } from './types.js';
 import { assessSpotReference } from './referencePrice.js';
+import { optionsCdf, optionsSurvival, optionsPdf, quantile } from './probability.js';
+export { optionsCdf, optionsSurvival, optionsPdf, quantile } from './probability.js';
 
 export const OPTIONS_MODEL_VERSION = 'bl-positive-basis-v1';
 const YEAR_MS = 365.25 * 86_400_000;
 export const MAX_QUOTE_AGE_MS = 180_000;
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
-
-export function optionsCdf(price: number, components: DensityComponent[]): number {
-  if (price <= 0) return 0;
-  return sum(components.map((c) => c.weight * normalCdf((Math.log(price) - c.mu) / c.sigma)));
-}
-
-/** Direct survival evaluation avoids cancellation for small upper-tail probabilities. */
-export function optionsSurvival(price: number, components: DensityComponent[]): number {
-  if (price <= 0) return 1;
-  return sum(components.map((c) => c.weight * normalSurvivalStable((Math.log(price) - c.mu) / c.sigma)));
-}
-
-export function optionsPdf(price: number, components: DensityComponent[]): number {
-  if (price <= 0) return 0;
-  return sum(components.map((c) => c.weight * Math.exp(-0.5 * ((Math.log(price) - c.mu) / c.sigma) ** 2) / (price * c.sigma * Math.sqrt(2 * Math.PI))));
-}
 
 /** C(K)=D E[(S-K)+]. Analytically, C''(K)/D is exactly optionsPdf(K). */
 export function optionsCallPrice(strike: number, components: DensityComponent[], discount = 1): number {
@@ -32,16 +18,6 @@ export function optionsCallPrice(strike: number, components: DensityComponent[],
     const d2 = (c.mu - Math.log(strike)) / c.sigma;
     return c.weight * (mean * normalCdf(d2 + c.sigma) - strike * normalCdf(d2));
   }));
-}
-
-function quantile(p: number, cs: DensityComponent[]): number {
-  let lo = 0;
-  let hi = Math.exp(Math.max(...cs.map((c) => c.mu + 10 * c.sigma)));
-  for (let i = 0; i < 70; i++) {
-    const mid = (lo + hi) / 2;
-    if (optionsCdf(mid, cs) < p) lo = mid; else hi = mid;
-  }
-  return (lo + hi) / 2;
 }
 
 /** Euclidean projection onto nonnegative weights with unit total mass. */

@@ -23,12 +23,17 @@ export const flagLabel = (flag: string) => ({
   quote_freshness_unverified: 'Input quote freshness could not be verified', threshold_extrapolated: 'Threshold is outside quoted strikes',
   future_quote: 'Input quote is later than the observation', quotes_rejected: 'Some input quotes were rejected',
   fit_outside_spread: 'Fit error exceeds quoted spreads',
+  contract_identity_unknown: 'Recorded contract rules are incomplete',
+  outside_retention_window: 'This cutoff is outside the retained historical window',
+  snapshot_identity_mismatch: 'Contract set, settlement or model differs from the selected research question',
+  options_volatility_not_applicable: 'Options IV and skew do not apply to prediction-market prices',
 } as Record<string, string>)[flag] || flag.replace(/_/g, ' ');
 export function errorMessage(error: unknown): string {
   const e = error as { status?: number; message?: string; details?: { reasons?: string[] } };
   if (e.status === 401) return 'API key not accepted. Update the dashboard API key, then retry.';
   if (e.status === 429) return 'Request limit reached. Wait a minute, then retry.';
   if (e.status === 503) return 'Distribution storage is unavailable. Retry shortly.';
+  if (e.status != null && e.status >= 500) return 'Research service is unavailable. Check the API connection, then retry.';
   const reasons = e.details?.reasons?.map((s) => ({ expiry_mismatch: 'Expiries differ', settlement_mismatch_or_unknown: 'Settlement references differ or are unverified', observation_time_mismatch: 'Observations are more than 60 seconds apart', nonterminal_contract: 'A contract is not terminal', quality_unavailable: 'A fit is stale or unusable', same_source: 'Choose a different source' } as Record<string, string>)[s] || s).join('; ');
   return reasons || e.message || 'Unable to load measurements. Retry the request.';
 }

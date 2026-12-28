@@ -72,7 +72,10 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
   }
 
   // Module 1 → 3: constraints, debiased.
-  const constraints = buildConstraints({ asset, spot, rawMarkets: input.rawMarkets, nowMs, cfg });
+  const constraints = buildConstraints({ asset, spot, rawMarkets: input.rawMarkets, nowMs, cfg })
+    .filter(constraint => ['ABOVE', 'RANGE', 'UP_DOWN'].includes(constraint.kind));
+  // Canonical terminal curves cannot use touch/dip quotes, even when their
+  // expiry matches. Keep those raw observations outside this terminal fitter.
   // This service consumes Polymarket crypto markets, so bind the same
   // platform/category table used by Sozu's calibrated debias model.
   const debiased = applyDebias(constraints, 'polymarket', 'crypto', cfg);
@@ -250,6 +253,14 @@ export function runAsset(input: RunAssetInput): RunAssetResult {
       : computeBucketLevels({ bucket: b, cons: [], fit: null, spot, nowMs, cfg });
   });
 
+  // Settled series cannot be fitted again. Do not carry their histories forever
+  // in the Redis warm-state document.
+  for (const entries of [warmParamsBySeries, preTanhHistoryBySeries, volatilityBySeries]) {
+    for (const key of Object.keys(entries)) {
+      const expiry = Number(key.slice(key.lastIndexOf(':') + 1));
+      if (!key.startsWith(`${IMPLIED_MODEL_VERSION}:`) || !Number.isFinite(expiry) || expiry <= nowMs) delete entries[key];
+    }
+  }
   const nextAssetState: AssetState = {
     warmParams,
     preTanhHistory,

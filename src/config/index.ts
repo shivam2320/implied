@@ -9,6 +9,14 @@ const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().positive().default(4000),
+  TRUST_PROXY: z.string().default(''),
+  OPERATIONS_ENABLED: z.enum(['true', 'false']).default('false').transform(v => v === 'true'),
+  CHAINLINK_TWAP_ENABLED: z.enum(['true', 'false']).default('true').transform(v => v === 'true'),
+  WORKLOAD_PROFILE: z.enum(['full', 'btc-research']).default('full'),
+  HISTORY_RETENTION_DAYS: z.coerce.number().int().min(7).max(3650).default(30),
+  RETENTION_ENABLED: z.enum(['true', 'false']).default('false').transform(v => v === 'true'),
+  DATABASE_BUDGET_MB: z.coerce.number().int().min(0).default(0),
+  MAX_HEAP_MB: z.coerce.number().int().min(64).default(1500),
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
@@ -94,7 +102,13 @@ function parseBootstrapKeys(raw: string) {
 export const config = {
   env: env.NODE_ENV,
   isProd: env.NODE_ENV === 'production',
-  server: { host: env.HOST, port: env.PORT },
+  server: { host: env.HOST, port: env.PORT,
+    trustProxy: env.TRUST_PROXY ? env.TRUST_PROXY.split(',').map(v => v.trim()).filter(Boolean) : false as const },
+  operationsEnabled: env.OPERATIONS_ENABLED,
+  researchOnly: env.WORKLOAD_PROFILE === 'btc-research',
+  retention: { enabled: env.RETENTION_ENABLED, days: env.HISTORY_RETENTION_DAYS },
+  databaseBudgetMb: env.DATABASE_BUDGET_MB,
+  maxHeapMb: env.MAX_HEAP_MB,
   logLevel: env.LOG_LEVEL,
   databaseUrl: env.DATABASE_URL,
   redisUrl: env.REDIS_URL,
@@ -107,6 +121,7 @@ export const config = {
     clobUrl: env.POLYMARKET_CLOB_URL,
     binanceUrl: env.BINANCE_API_URL,
     rtdsUrl: env.POLYMARKET_RTDS_URL,
+    chainlinkTwapEnabled: env.CHAINLINK_TWAP_ENABLED && env.WORKLOAD_PROFILE !== 'btc-research',
     cryptoTagId: env.POLYMARKET_CRYPTO_TAG_ID,
     eventTagIds: env.POLYMARKET_EVENT_TAG_IDS.split(',')
       .map((s) => parseInt(s.trim(), 10))
@@ -118,7 +133,7 @@ export const config = {
   },
   holders: {
     apiUrl: env.HOLDERS_API_URL,
-    syncEnabled: env.HOLDERS_SYNC_ENABLED,
+    syncEnabled: env.HOLDERS_SYNC_ENABLED && env.WORKLOAD_PROFILE !== 'btc-research',
     ttlMs: env.HOLDERS_TTL_MS,
     maxDataAgeMs: env.HOLDERS_MAX_DATA_AGE_MS,
     errorRetryMs: env.HOLDERS_ERROR_RETRY_MS,
@@ -128,7 +143,7 @@ export const config = {
   options: {
     enabled: env.OPTIONS_ENABLED,
     intervalMs: env.OPTIONS_INTERVAL_MS,
-    assets: [...new Set(env.OPTIONS_ASSETS.split(',').map((v) => v.trim().toUpperCase()).filter((v) => ['BTC', 'ETH'].includes(v)))],
+    assets: env.WORKLOAD_PROFILE === 'btc-research' ? ['BTC'] : [...new Set(env.OPTIONS_ASSETS.split(',').map((v) => v.trim().toUpperCase()).filter((v) => ['BTC', 'ETH'].includes(v)))],
     deriveUrl: env.DERIVE_API_URL,
     deribitUrl: env.DERIBIT_API_URL,
     deltaVenue: env.DELTA_VENUE,

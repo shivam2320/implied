@@ -36,6 +36,7 @@ import { optionsRoutes } from './options/options.routes.js';
 import { monitorRoutes } from './intelligence/monitors.js';
 import { researchRoutes } from './intelligence/research.routes.js';
 import { intelligenceRoutes } from './intelligence/routes.js';
+import { researchRouteEnabled } from './lib/workload.js';
 
 /**
  * Builds and wires the Fastify application. Kept separate from `server.ts` so it
@@ -48,7 +49,8 @@ import { intelligenceRoutes } from './intelligence/routes.js';
 export async function buildApp() {
   const app = Fastify({
     loggerInstance: logger,
-    trustProxy: true,
+    trustProxy: config.server.trustProxy,
+    requestTimeout: 15_000,
     disableRequestLogging: config.isProd ? false : true,
     genReqId: (req) => (req.headers['x-request-id'] as string) ?? cryptoRandomId(),
   }).withTypeProvider<ZodTypeProvider>();
@@ -68,11 +70,16 @@ export async function buildApp() {
 
   // Tier entitlements (Core/Pro/Institutional) — runs after auth sets req.auth.
   await app.register(entitlementsPlugin);
+  app.addHook('onRequest', async req => {
+    const route = req.routeOptions.url;
+    if (config.researchOnly && route && !researchRouteEnabled(route, (req.params as { asset?: string })?.asset))
+      throw new AppError(503, 'CAPABILITY_DISABLED', 'This deployment serves BTC options and Polymarket research only.');
+  });
 
   // Distributed, per-API-key rate limiting backed by Redis.
   await app.register(rateLimit, {
     global: true,
-    max: config.rateLimit.max,
+    max: (req) => Math.min(config.rateLimit.max, req.auth?.rateLimitPerMin ?? config.rateLimit.max),
     timeWindow: config.rateLimit.window,
     redis,
     keyGenerator: (req) => req.auth?.keyId ?? req.ip,
@@ -84,7 +91,7 @@ export async function buildApp() {
   // Backpressure: shed load with 503 when the event loop / memory is saturated.
   await app.register(underPressure, {
     maxEventLoopDelay: 1_000,
-    maxHeapUsedBytes: 1_500 * 1024 * 1024,
+    maxHeapUsedBytes: config.maxHeapMb * 1024 * 1024,
     message: 'Service under heavy load',
     retryAfter: 5,
     exposeStatusRoute: { url: '/system/pressure', routeOpts: { config: { public: true } } },

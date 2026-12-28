@@ -1,136 +1,57 @@
-# Implied development roadmap
+# Implied roadmap
 
-Updated 19 December 2026. This replaces the earlier signal/backtesting roadmap.
-Current evidence lives in [CAPABILITIES.md](CAPABILITIES.md); positioning lives
-in [PRODUCT.md](../PRODUCT.md). Milestones are acceptance gates, not date promises.
+Research-first direction, updated 25 December 2026. Milestones are acceptance
+gates, not delivery dates. [Product contract](../PRODUCT.md).
 
-## Product direction
+## Built locally
 
-Institutional market-implied probability data, research and licensed terminal
-chart integrations. Implied owns distribution calculations, provenance, quality
-and delivery; Shape owns trading workflows. Existing trading prototype code stays
-preserved while its eventual location is deferred.
+- Independent options collection, historical snapshots, input provenance,
+  quality checks, collection diagnostics, monitoring and recovery groundwork.
+- BTC options and Polymarket two-cutoff comparisons with consistent reporting eligibility; Polymarket additionally fixes the recorded contract set and resolution rules.
+- Immutable research findings, private access, note/CSV/JSON exports and offline
+  probability reproduction. [Backend details](research-findings.md).
+- Existing dashboard chart overlay: a supporting visualization and local partner
+  prototype. No external partner acceptance or SDK is established.
+- Research-first dashboard and homepage, compact orange dark/light design, comparison
+  controls, context, evidence inspection and saved-finding retrieval.
+- Polymarket fixed-outcome history, event studies, market-input inspection and
+  immutable Findings integration; history exports in CSV/JSON and a shared interactive chart.
 
-No external terminal partner has been identified. Partner discovery can proceed
-alongside service hardening; a reference demo alone does not validate demand.
+### Positioning audit — 27 December 2026
 
-## Phase 1 — Establish the baseline
+The missing local workflow was prediction-market research beyond a current curve.
+The new workspace closes history → exact-cutoff comparison → input inspection →
+saved finding → reproducible note/data export. Chart price levels now hand off
+directly into research; options findings also expose their original quote inputs.
+Views are tabbed rather than stacked to keep the analysis workspace compact.
 
-Status: baseline and release-test wiring completed locally on 19 December 2026;
-verification results and release-scope caveats recorded in [CAPABILITIES.md](CAPABILITIES.md).
+Recorded coverage remains a prerequisite, not a UI feature. Missing observations,
+changed contracts, stale quotes and absent provenance remain explicit gaps.
+Options IV/skew and cross-venue equivalence are not inferred for Polymarket.
+Saved-question consolidation and hosting remain the separate gates below.
 
-- Reconcile positioning, source/asset coverage, active API families and UI scope.
-- Distinguish implementation inspection, local verification and hosted acceptance.
-- Include intelligence, pilot, brief and assembled API integration tests in the
-  same sequential release command and CI.
-- Identify existing working-tree dependencies before selecting a release.
+## Next acceptance gates
 
-Exit: capability matrix, coherent current product documents, and repeatable local
-checks with explicit results. Hosted state remains a separately recorded unknown
-until inspected; configuration and historical verification are not deployment proof.
+1. **Research workflow:** analyst compares two cutoffs, saves and exports a
+   finding; a second analyst reproduces the figure. Test unavailable readings
+   as well as successful comparisons. Local fixture checks do not establish
+   live reporting-time coverage.
+2. **Saved questions — deferred by request:** consolidate existing monitors and
+   browser-local saves into one repeatable daily-note workflow.
+3. **Hosted readiness — after local completion:** deploy migrations, verify
+   dedicated access, continuous collection, cutoff-specific coverage, recovery,
+   backups and applicable data-use rights before billing.
+4. **Paid research validation:** qualify five desks; onboard three real questions
+   per team. Test $500/team for 30 days. Target two paid teams, both active in
+   three separate weeks, and one renewal. Measure time saved, actual report use,
+   independent reproduction and reasons for failed readings.
+5. **Demand-led delivery:** package a historical API when recurring exports
+   demonstrate demand. Advance terminal integration only with engineering
+   commitment and a paid rollout; derive any SDK from actual integration needs.
 
-## Phase 2 — Dependable distribution service
+Additional venues, assets, portfolio tooling and causal decomposition follow
+demonstrated demand and validated input/model coverage. Trading remains Shape's
+scope; preserve the prototype without making it an Implied product milestone.
 
-In progress: phase 2A is locally complete, with independent options scheduling,
-global single-flight collection and 7 new worker integration tests.
-Phase 2B is locally complete: persisted source/expiry outcomes, fit rejection
-diagnostics, shared snapshot validation and 7 new collection integration tests.
-Phase 2C is locally complete: reference-price provenance across options adapters,
-persisted metadata and consistent API/freshness handling with legacy unknowns.
-Phase 2D is locally complete: adapter-level omitted-expiry evidence, settlement
-exclusions and Derive per-expiry failures are persisted in the collection audit.
-Phase 2E adds local operational telemetry for freshness, collection outcomes,
-queue backlog/delay and existing HTTP error metrics, with an operator runbook.
-Phase 2F is locally complete: a repeatable isolated logical backup/restore drill
-and retention/recovery runbook, with preserved history and integrity checks.
-Phase 2G adds a read-only API acceptance command with pinned snapshot/cutoff
-checks and sanitized evidence reports, verified against the local assembled API.
-Actual hosted execution, alert wiring, approved retention/recovery targets and
-deployment backup/restore acceptance remain subsequent work.
-
-Implementation order:
-
-1. Schedule options collection independently of prediction-market analytics;
-   preserve single-flight operation, retry behavior and graceful shutdown.
-2. Record collection outcomes by source/asset/exact expiry, including rejection
-   reasons, last successful fit and input freshness.
-3. Share persisted-snapshot validation and quality interpretation between latest
-   options surfaces and historical intelligence; preserve existing response contracts.
-4. Preserve reference-price source/time and settlement conventions on new snapshots;
-   label unknown historical metadata rather than inventing it.
-5. Monitor data freshness, collection failures, fit rejection, queue delay and API
-   errors; verify restart/outage recovery and isolated backup restoration.
-
-Exit: repeatable hosted acceptance covering authenticated access, fresh usable
-distributions, explicit stale/unavailable behavior, history reproducibility,
-recovery, backup restoration and measured service behavior. Agree service targets
-from pilot requirements rather than publishing an unmeasured SLA.
-
-## Phase 3 — One correct terminal integration
-
-Local reference implementation: the existing `/dashboard` shared candle chart, with the versioned snapshot overlay
-endpoint, shared probability evaluation, price-axis-aligned density, linear/log
-scales, interval selection, quantile levels, provenance and explicit quality
-states. See [local terminal reference](terminal-reference.md).
-Hosting remains deferred by product direction; it does not block local work.
-
-Initial reference scope: BTC, Deribit, one explicit expiry, using the existing
-Lightweight Charts dependency. Confirm or change the actual integration target
-with the first external design partner before building library-specific packaging.
-
-- Version the partner response: snapshot identity, asset/denomination, source,
-  expiry/settlement, model/measure, observation/recording/reference-price times,
-  PDF/CDF, density units, quantiles, diagnostics and availability reasons.
-- Reuse persisted fits and shared probability functions; no second fitter.
-- Align the density profile with the chart price axis; support selected intervals
-  and quantile bands, pan/zoom/resize, and defined logarithmic-axis semantics.
-- Keep source, expiry and timestamps visible; clear superseded asset/expiry data.
-- Keep partner service credentials server-side; enforce agreed access and usage.
-- Document displayed-domain tail mass; do not normalize a cropped plot into an
-  apparently complete distribution or fabricate data after a failed fit.
-
-Exit: probabilities reconcile with the API within declared numerical tolerance;
-axis and interaction tests pass; stale, expired, rejected and unavailable states
-work; an external partner accepts the integration in its actual chart library.
-Upstream display/redistribution rights and commercial scope are checked before
-commercial delivery. A reference integration is an intermediate result, not this gate.
-
-## Phase 4 — Paid usage validation
-
-- Terminal pilot: measure integration effort, feature usage, freshness/reliability,
-  support burden and willingness to continue paying.
-- Research-team pilot: reuse fixed-contract questions, history and evidence exports;
-  measure repeated research use and an export used in actual work.
-- Treat the earlier $500/30-day research offer as a pricing hypothesis, not the
-  terminal license price or evidence of a customer.
-
-Exit: explicit paid continuation decision, or documented evidence to revise the offer.
-
-## Phase 5 — Repeatable onboarding
-
-Stabilize API versioning/deprecation, partner entitlements, historical exports,
-usage reporting, integration documentation and support. Package a reusable SDK
-only where partner integrations justify it; set pricing from requirements and costs.
-
-Exit: a second customer can onboard without a bespoke rebuild.
-
-## Phase 6 — Demand-led expansion
-
-Expand assets, venues, expiry coverage and historical research according to
-demonstrated workflows and sufficient input quality. Preserve probability-measure,
-settlement and model-version distinctions.
-
-Exit: expanded coverage improves customer workflows without weakening quality gates.
-
-## Verification and release discipline
-
-- `pnpm test`: unit/regression checks.
-- `pnpm test:integration`: intelligence, pilot, brief and API suites, sequentially,
-  against explicit isolated test services.
-- `pnpm verify`: local release checks, including integration, types, lint, backend
-  and dashboard builds, Prisma validation and whitespace checks.
-- Hosted acceptance: separate environment-specific evidence, never inferred from
-  local passing tests.
-- Preserve existing changes; give each completed phase a scoped commit message.
-  Review selected files and dependencies before staging; do not commit the entire
-  existing working tree as a phase change.
+No hosted acceptance, paid demand, calibrated forecasting performance or
+redistribution permission is implied by local implementation.

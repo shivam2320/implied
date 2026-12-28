@@ -3,6 +3,8 @@ import { AppError } from '../lib/errors.js';
 import { fromOptions, probability } from './distributions.js';
 import { volatilityMetrics, VOLATILITY_METHOD } from '../options/volatility.js';
 import { researchComparison, researchFinding, type ResearchInput, type ResearchReading, type ResearchFinding } from './research.schema.js';
+import { OPTIONS_SOURCE_NAMES } from '../options/types.js';
+import { predictionIdentity } from './predictionIdentity.js';
 
 const BLOCKING_FLAGS = new Set(['stale', 'expired', 'future_quote', 'quote_freshness_unverified',
   'availability_time_unknown', 'unusable_fit', 'spot_reference_unknown', 'future_spot_reference',
@@ -81,7 +83,7 @@ export function assembleResearch(input: ResearchInput, reference: ResearchReadin
     change_pp: change === null ? null : change.toFixed(2),
   };
   const note = eligible ?
-    `The Deribit options-implied probability of BTC settling ${input.operator === 'lte' ? 'at or below' : 'above'} ` +
+    `The ${input.source === 'polymarket' ? 'Polymarket market-implied' : `${OPTIONS_SOURCE_NAMES[input.source]} options-implied`} probability of BTC settling ${input.operator === 'lte' ? 'at or below' : 'above'} ` +
     `$${input.threshold} on ${input.expires_at} changed from ${display.reference_percent}% to ${display.current_percent}% ` +
     `between reporting cutoffs ${input.reference_cutoff} and ${input.current_cutoff} ` +
     `(${change! >= 0 ? '+' : ''}${display.change_pp} percentage points).` :
@@ -96,10 +98,18 @@ export function assembleResearch(input: ResearchInput, reference: ResearchReadin
       atm_iv_vp: diff(current.context?.atm_iv, reference.context?.atm_iv, 100),
       put_minus_call_iv_vp: diff(current.context?.put_minus_call_iv_vp, reference.context?.put_minus_call_iv_vp),
     },
-    limitations: [
+    limitations: input.source === 'polymarket' ? [
+      'Prediction-market-implied probabilities describe fitted market pricing, not calibrated forecasts or trading recommendations.',
+      'Comparisons fix expiry, model and the exact quoted contract set including resolution rules. Changes in that set create gaps; no substitute cohort is used.',
+      'Contract-set identity does not certify settlement equivalence with options venues. Cross-source spreads are unavailable.',
+      'Spot provenance and quote timestamps are retained in the frozen diagnostics. Options IV and skew do not apply.',
+      'Probability changes do not establish causation. Fitted tails depend on the model; no calibrated probability confidence interval is available.',
+      'Displayed percentages and percentage-point changes are independently rounded from unrounded values.',
+    ] : [
       'Options-implied probabilities describe risk-neutral market pricing, not calibrated real-world forecasts or trading opportunities.',
       'Probability changes do not establish their cause. Spot, time remaining and option pricing can all change.',
-      'Deribit reference prices carry receipt-time evidence; the underlying index tick time is not verified.',
+      input.source === 'deribit' ? 'Deribit reference prices carry receipt-time evidence; the underlying index tick time is not verified.' :
+        `${OPTIONS_SOURCE_NAMES[input.source]} reference prices carry provider-snapshot and receipt timestamps; these do not independently verify the underlying index tick time.`,
       'IV values are annualized fractions. Put-minus-call IV and its change are volatility points, not a dollar cost of protection.',
       'Thresholds outside quoted strikes are model extrapolations and are flagged. No calibrated probability confidence interval is available.',
       'Displayed percentages and percentage-point changes are rounded independently to two decimals from unrounded values.',
@@ -166,6 +176,7 @@ export function verifyFindingArithmetic(value: unknown) {
       Date.parse(e.observed_at) > Date.parse(cutoff) || Date.parse(e.recorded_at) > Date.parse(cutoff) ||
       reading.probability === null) fail();
     if (!close(probability(e!, q.threshold, q.operator).probability, reading.probability!)) fail();
+    if (q.source === 'polymarket' && predictionIdentity(e!.quality.diagnostics, new Date(q.expires_at)) !== q.settlement_reference) fail();
     checked++;
   }
   const expected = assembleResearch(q, c.reference, c.current);

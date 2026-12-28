@@ -1,4 +1,4 @@
-import type { Prisma, OptionsDistributionSnapshot } from '@prisma/client';
+import { Prisma, type OptionsDistributionSnapshot } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { config } from '../config/index.js';
 import { prisma } from '../lib/prisma.js';
@@ -10,6 +10,7 @@ import { validateOptionsSnapshot } from './validation.js';
 import { persistCollection, type CollectionAttempt } from './collection.js';
 import { AppError } from '../lib/errors.js';
 import type { AdapterOmission } from './adapterDiagnostics.js';
+import { setImmediate } from 'node:timers/promises';
 
 const client = new OptionsExchangeClient(config.options);
 
@@ -54,6 +55,8 @@ export async function runOptionsDistributionCycle(): Promise<void> {
           attempt.status = 'error'; attempt.reason = 'fit_error';
         }
         attempts.push(attempt);
+        // Let queue locks, heartbeats and shutdown signals progress between fits.
+        await setImmediate();
       }
       if (result.status === 'rejected') logger.warn({ err: result.reason, source, asset }, 'options feed unavailable');
       const status = unsupported || result.status === 'rejected' ? 'unavailable' : !attempts.length ? 'empty' :
@@ -89,12 +92,20 @@ function snapshotForFit(fit: OptionsDistribution): OptionsDistributionSnapshot {
 
 export async function getOptionsDistributions(asset: string, source?: OptionsSource, expiresAt?: string) {
   const now = new Date();
-  const rows = await prisma.optionsDistributionSnapshot.findMany({
-    where: { asset, ...(source ? { source } : {}), modelVersion: OPTIONS_MODEL_VERSION,
-      expiresAt: expiresAt ? { equals: new Date(expiresAt), gt: now } : { gt: now },
-      observedAt: { gte: new Date(now.getTime() - 86_400_000), lte: now } },
-    orderBy: [{ observedAt: 'desc' }, { id: 'desc' }], distinct: ['source', 'expiresAt', 'settlementReference'],
-  });
+  // Prisma distinct deduplicates in JS. Select IDs in Postgres before fetching
+  // large JSON evidence, rather than transferring a full day of every expiry.
+  const rows = await prisma.$queryRaw<OptionsDistributionSnapshot[]>(Prisma.sql`
+    SELECT snapshot.* FROM "OptionsDistributionSnapshot" snapshot JOIN (
+      SELECT DISTINCT ON ("source", "expiresAt", "settlementReference") "id"
+      FROM "OptionsDistributionSnapshot"
+      WHERE "asset" = ${asset} AND "modelVersion" = ${OPTIONS_MODEL_VERSION}
+        AND "expiresAt" > ${now}
+        AND "observedAt" BETWEEN ${new Date(now.getTime() - 86_400_000)} AND ${now}
+        ${source ? Prisma.sql`AND "source" = ${source}` : Prisma.empty}
+        ${expiresAt ? Prisma.sql`AND "expiresAt" = ${new Date(expiresAt)}` : Prisma.empty}
+      ORDER BY "source", "expiresAt", "settlementReference", "observedAt" DESC, "id" DESC
+    ) latest ON latest."id" = snapshot."id"
+  `);
   const rejected: Array<{ id: string; source: string; expires_at: string; status: 'invalid' | 'unusable'; reasons: string[] }> = [];
   const distributions = rows.flatMap((row) => {
     try {
